@@ -5,20 +5,21 @@
 #include "cnf.h"
 
 // Flat structure-of-arrays clause storage. Owned by the host via the two thrust vectors;
-// the kernel sees raw int pointers via FlatFormulaView.
+// the kernel sees raw pointers via FlatFormulaView. Literals are signed DIMACS ints;
+// clause offsets are size_t positions into the literal buffer.
 struct FlatFormulaView {
     std::size_t n_vars;
     std::size_t n_clauses;
-    const int *literals;        // flat: all clause literals concatenated
-    const int *clause_offsets;  // size n_clauses + 1; clause c spans [offsets[c], offsets[c+1])
+    const int *literals; // flat: all clause literals concatenated
+    const std::size_t *clause_offsets; // size n_clauses + 1; clause c spans [offsets[c], offsets[c+1])
 };
 
 struct FlatFormula {
     std::size_t n_vars = 0;
     std::size_t n_clauses = 0;
-    
+
     thrust::device_vector<int> literals;
-    thrust::device_vector<int> clause_offsets;
+    thrust::device_vector<std::size_t> clause_offsets;
 
     explicit FlatFormula(ParsedCnf const& cnf) 
         : n_vars{cnf.n_vars}

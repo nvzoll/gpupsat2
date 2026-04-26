@@ -27,6 +27,8 @@ set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 add_executable(thrusted
     src/main.cu
     src/solver.cu
+    src/twl.cu
+    src/dpll.cu
     src/cnf.cpp
 )
 

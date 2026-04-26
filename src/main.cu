@@ -73,37 +73,37 @@ struct Args {
 
 bool verify_assignment(ParsedCnf const& cnf, std::vector<int8_t> const& assignment)
 {
-    for (int c = 0; c < cnf.n_clauses; ++c) {
+    for (auto c = 0; c < cnf.n_clauses; ++c) {
         bool sat = false;
-        
-        int begin = cnf.clause_offsets[c];
-        int end = cnf.clause_offsets[c + 1];
-        
-        for (int k = begin; k < end; ++k) {
+
+        std::size_t begin = cnf.clause_offsets[c];
+        std::size_t end = cnf.clause_offsets[c + 1];
+
+        for (auto k = begin; k < end; ++k) {
             int lit = cnf.literals_flat[k];
-            int v = std::abs(lit) - 1;
-            
+            std::size_t v = std::abs(lit) - 1;
+
             int want = (lit > 0) ? 1 : 0;
-            
+
             if (assignment[v] == want) {
                 sat = true;
                 break;
             }
         }
-        
-        if (!sat){
+
+        if (!sat) {
             return false;
         }
     }
-    
+
     return true;
 }
 
-void print_solution(int n_vars, std::vector<int8_t> const& assignment)
+void print_solution(std::size_t n_vars, std::vector<int8_t> const& assignment)
 {
-    for (int v = 0; v < n_vars; ++v) {
+    for (auto v = 0; v < n_vars; ++v) {
         int sign_lit = (assignment[v] == 0) ? -1 : +1;
-        std::printf("%d ", sign_lit * (v + 1));
+        std::printf("%d ", sign_lit * (static_cast<int>(v) + 1));
     }
     std::printf("0\n");
 }
@@ -131,12 +131,12 @@ int main(int argc, const char *argv[])
 
     if (cnf.n_clauses == 0) {
         std::printf("SATISFIABLE\n");
-        
-        for (int v = 0; v < cnf.n_vars; ++v) {
-            std::printf("%d ", v + 1);
+
+        for (std::size_t v = 0; v < cnf.n_vars; ++v) {
+            std::printf("%zu ", v + 1);
         }
-        
-        std::printf("0\nSolution was verified\n");        
+
+        std::printf("0\nSolution was verified\n");
         return 0;
     }
 
@@ -155,16 +155,70 @@ int main(int argc, const char *argv[])
 
     {
         auto h_orders = std::vector<std::size_t>(arena_cap);
-        
+
         for (size_t t = 0; t < n_threads_total; ++t) {
             auto perm = std::vector<std::size_t>(cnf.n_vars);
-            
+
             std::iota(perm.begin(), perm.end(), 0);
             std::shuffle(perm.begin(), perm.end(), std::mt19937(static_cast<uint32_t>(t) ^ 0x9E3779B9u));
             std::copy(perm.begin(), perm.end(), h_orders.begin() + t * cnf.n_vars);
         }
-        
+
         var_order = h_orders;
+    }
+
+    // --- Two-watched-literals arenas ---
+    //
+    // Bucket "lit_idx(L) = 2*(|L|-1) + (L>0 ? 0 : 1)" holds watchers of clauses watching L.
+    // Per-thread bucket capacity = number of clauses containing that signed lit (a clause
+    // can only watch lits it actually contains, so initial occurrence count is the upper
+    // bound). Per-thread total watcher storage = total lit occurrences = literals_flat.size().
+
+    std::size_t total_lit_occ = cnf.literals_flat.size();
+    std::size_t n_lits_idx = 2 * cnf.n_vars;
+
+    auto h_watch_offset = std::vector<std::size_t>(n_lits_idx + 1, 0);
+    {
+        // count occurrences per signed-lit bucket
+        for (auto lit : cnf.literals_flat) {
+            std::size_t v  = (lit > 0 ? lit : -lit) - 1;
+            std::size_t li = 2 * v + (lit > 0 ? 0u : 1u);
+            h_watch_offset[li + 1] += 1;
+        }
+        // prefix-sum into start offsets
+        for (std::size_t i = 1; i <= n_lits_idx; i += 1) {
+            h_watch_offset[i] += h_watch_offset[i - 1];
+        }
+        // h_watch_offset[n_lits_idx] now equals total_lit_occ
+    }
+    auto watch_offset = thrust::device_vector<std::size_t>(h_watch_offset);
+
+    std::size_t watch_data_cap = n_threads_total * total_lit_occ;
+    std::size_t watch_size_cap = n_threads_total * n_lits_idx;
+    std::size_t watched_pos_cap = n_threads_total * 2 * cnf.n_clauses;
+    std::size_t trail_cap = n_threads_total * cnf.n_vars;
+    std::size_t trail_lim_cap = n_threads_total * cnf.n_vars;
+
+    auto watch_data = thrust::device_vector<Watcher>(watch_data_cap);
+    auto watch_size = thrust::device_vector<std::size_t>(watch_size_cap);
+    auto watched_pos = thrust::device_vector<std::size_t>(watched_pos_cap);
+    auto trail = thrust::device_vector<int>(trail_cap);
+    auto trail_lim = thrust::device_vector<std::size_t>(trail_lim_cap);
+
+    if (!args.quiet) {
+        std::size_t bytes =
+            sizeof(int8_t)      * arena_cap +          // assignment
+            sizeof(int)         * arena_cap +          // decision_var
+            sizeof(uint8_t)     * arena_cap +          // branched
+            sizeof(std::size_t) * arena_cap +          // var_order
+            sizeof(Watcher)     * watch_data_cap +     // watch_data
+            sizeof(std::size_t) * watch_size_cap +     // watch_size
+            sizeof(std::size_t) * watched_pos_cap +    // watched_pos
+            sizeof(int)         * trail_cap +          // trail (DIMACS-signed lits)
+            sizeof(std::size_t) * trail_lim_cap +      // trail_lim
+            sizeof(std::size_t) * (n_lits_idx + 1);    // watch_offset (shared)
+        std::printf("Arenas: ~%.2f MB device memory (lit_occ=%zu, threads=%zu)\n",
+                    bytes / (1024.0 * 1024.0), total_lit_occ, n_threads_total);
     }
 
     auto terminate_flag = thrust::device_vector<int>(1, 0);
@@ -176,6 +230,12 @@ int main(int argc, const char *argv[])
         .decision_var = thrust::raw_pointer_cast(decision_var.data()),
         .branched = thrust::raw_pointer_cast(branched.data()),
         .var_order = thrust::raw_pointer_cast(var_order.data()),
+        .watch_data = thrust::raw_pointer_cast(watch_data.data()),
+        .watch_size = thrust::raw_pointer_cast(watch_size.data()),
+        .watched_pos = thrust::raw_pointer_cast(watched_pos.data()),
+        .trail = thrust::raw_pointer_cast(trail.data()),
+        .trail_lim = thrust::raw_pointer_cast(trail_lim.data()),
+        .watch_offset = thrust::raw_pointer_cast(watch_offset.data()),
     };
 
     auto t0 = std::chrono::steady_clock::now();
@@ -216,9 +276,11 @@ int main(int argc, const char *argv[])
         std::printf("SATISFIABLE\n");
         std::vector<int8_t> h_assign(cnf.n_vars);
         
-        thrust::copy(assignment.begin() + static_cast<size_t>(h_winner) * cnf.n_vars,
+        thrust::copy(
+            assignment.begin() + static_cast<size_t>(h_winner) * cnf.n_vars,
             assignment.begin() + static_cast<size_t>(h_winner + 1) * cnf.n_vars,
-            h_assign.begin());
+            h_assign.begin()
+        );
         
         print_solution(cnf.n_vars, h_assign);
         
