@@ -24,10 +24,12 @@ DEVICE auto DpllSolver::pickUnassigned() const -> cuda::std::optional<Var>
 
 DEVICE void DpllSolver::decide(Var var)
 {
+    LitVal saved = m_threadView.phase[var];
+    Lit dec{var, saved == LitVal::F}; // sign=true means negative literal (var=FALSE)
     m_threadView.trail_lim[m_dl] = m_trailSize;
-    m_threadView.decision_var[m_dl] = var;
+    m_threadView.decision_lit[m_dl] = dec;
     m_threadView.branched[m_dl] = 0;
-    m_twl.pushAssign(Lit{var, false}); // first try TRUE polarity (sign=false)
+    m_twl.pushAssign(dec);
     m_dl += 1;
 }
 
@@ -36,6 +38,7 @@ DEVICE void DpllSolver::rewindTrailTo(std::size_t target)
     while (m_trailSize > target) {
         m_trailSize -= 1;
         Lit L = m_threadView.trail[m_trailSize];
+        m_threadView.phase[L.var()] = L.polarity(); // save before unassign
         m_threadView.assign[L.var()] = LitVal::U;
     }
 }
@@ -54,13 +57,12 @@ DEVICE bool DpllSolver::flipOrUnwind()
     }
 
     // Rewind to just before the surviving decision and re-push it with flipped polarity.
+    Lit flipped = ~m_threadView.decision_lit[m_dl - 1];
     std::size_t target = m_threadView.trail_lim[m_dl - 1];
     rewindTrailTo(target);
 
-    Var var = m_threadView.decision_var[m_dl - 1];
-    // First branch always assigned TRUE (see decide); flip is FALSE.
-    m_threadView.assign[var] = LitVal::F;
-    m_threadView.trail[m_trailSize] = Lit{var, true}; // flipped polarity (sign=true)
+    m_threadView.assign[flipped.var()] = flipped.polarity();
+    m_threadView.trail[m_trailSize] = flipped;
     m_trailSize += 1;
     m_threadView.branched[m_dl - 1] = 1;
     m_propHead = target;

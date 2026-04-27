@@ -22,8 +22,8 @@ struct Watcher {
 // Per-thread arena pointers (raw, into thrust::device_vector storage owned by main()).
 //
 // Strides per thread:
-//   assignment, branched:                                             n_vars
-//   decision_var, var_order, trail, trail_lim:                        n_vars
+//   assignment, branched, phase:                                      n_vars
+//   decision_lit, var_order, trail, trail_lim:                        n_vars
 //   watch_size:                                                       2 * n_vars
 //   watched_pos:                                                      2 * n_clauses
 //   watch_data:                                                       total_lit_occurrences
@@ -32,8 +32,9 @@ struct Watcher {
 // trail_size and prop_head live in kernel-local size_t scalars; no global slot needed.
 struct ArenaCtx {
     LitVal* assignment; // U / F / T
-    Var* decision_var; // var index per decision level (0-based)
+    Lit* decision_lit; // decision literal at each level (var + sign)
     uint8_t* branched; // 0/1 flag per decision level
+    LitVal* phase; // saved polarity per var (phase saving — last F/T before unassign)
     const std::size_t* var_order; // permutation of var indices
 
     // Two-watched-literals state (per thread):
@@ -51,8 +52,9 @@ struct ArenaCtx {
 // region; watch_offset is the one shared, read-only span.
 struct ThreadView {
     cuda::std::span<LitVal> assign;
-    cuda::std::span<Var> decision_var;
+    cuda::std::span<Lit> decision_lit;
     cuda::std::span<uint8_t> branched;
+    cuda::std::span<LitVal> phase;
     cuda::std::span<const std::size_t> var_order;
     cuda::std::span<Lit> trail;
     cuda::std::span<std::size_t> trail_lim;
@@ -71,8 +73,9 @@ struct ThreadView {
         auto w_off = t * total_lit_occ;
 
         assign = cuda::std::span<LitVal>{ a.assignment + v_off, f.n_vars };
-        decision_var = cuda::std::span<Var>{ a.decision_var + v_off, f.n_vars };
+        decision_lit = cuda::std::span<Lit>{ a.decision_lit + v_off, f.n_vars };
         branched = cuda::std::span<uint8_t>{ a.branched + v_off, f.n_vars };
+        phase = cuda::std::span<LitVal>{ a.phase + v_off, f.n_vars };
 
         var_order = cuda::std::span<const std::size_t>{ a.var_order + v_off, f.n_vars };
 

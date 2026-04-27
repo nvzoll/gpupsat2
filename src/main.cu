@@ -150,12 +150,14 @@ int main(int argc, const char* argv[])
     std::size_t arena_cap = n_threads_total * cnf.n_vars;
 
     auto assignment = thrust::device_vector<LitVal>(arena_cap);
-    auto decision_var = thrust::device_vector<Var>(arena_cap);
+    auto decision_lit = thrust::device_vector<Lit>(arena_cap);
     auto branched = thrust::device_vector<uint8_t>(arena_cap);
+    auto phase = thrust::device_vector<LitVal>(arena_cap);
     auto var_order = thrust::device_vector<std::size_t>{};
 
     thrust::fill(assignment.begin(), assignment.end(), LitVal::U);
     thrust::fill(branched.begin(), branched.end(), 0);
+    thrust::fill(phase.begin(), phase.end(), LitVal::T);
 
     {
         auto h_orders = std::vector<std::size_t>(arena_cap);
@@ -209,15 +211,16 @@ int main(int argc, const char* argv[])
 
     if (!args.quiet) {
         std::size_t bytes =
-            sizeof(LitVal) * arena_cap +   
-            sizeof(Var) * arena_cap +  
-            sizeof(uint8_t) * arena_cap +  
-            sizeof(std::size_t) * arena_cap + 
-            sizeof(Watcher) * watch_data_cap +  
-            sizeof(std::size_t) * watch_size_cap + 
-            sizeof(std::size_t) * watched_pos_cap + 
+            sizeof(LitVal) * arena_cap +
+            sizeof(Lit) * arena_cap +
+            sizeof(uint8_t) * arena_cap +
+            sizeof(LitVal) * arena_cap +
+            sizeof(std::size_t) * arena_cap +
+            sizeof(Watcher) * watch_data_cap +
+            sizeof(std::size_t) * watch_size_cap +
+            sizeof(std::size_t) * watched_pos_cap +
             sizeof(Lit) * trail_cap +
-            sizeof(std::size_t) * trail_lim_cap + 
+            sizeof(std::size_t) * trail_lim_cap +
             sizeof(std::size_t) * (n_lits_idx + 1);
         std::printf("Arenas: ~%.2f MB device memory (lit_occ=%zu, threads=%zu)\n",
             bytes / (1024.0 * 1024.0), total_lit_occ, n_threads_total);
@@ -229,8 +232,9 @@ int main(int argc, const char* argv[])
 
     ArenaCtx arena{
         .assignment = thrust::raw_pointer_cast(assignment.data()),
-        .decision_var = thrust::raw_pointer_cast(decision_var.data()),
+        .decision_lit = thrust::raw_pointer_cast(decision_lit.data()),
         .branched = thrust::raw_pointer_cast(branched.data()),
+        .phase = thrust::raw_pointer_cast(phase.data()),
         .var_order = thrust::raw_pointer_cast(var_order.data()),
         .watch_data = thrust::raw_pointer_cast(watch_data.data()),
         .watch_size = thrust::raw_pointer_cast(watch_size.data()),
