@@ -1,35 +1,43 @@
 #pragma once
 
+#include <vector>
+
 #include <thrust/device_vector.h>
 
 #include "cnf.h"
+#include "lit.cuh"
 
 // Flat structure-of-arrays clause storage. Owned by the host via the two thrust vectors;
-// the kernel sees raw pointers via FlatFormulaView. Literals are signed DIMACS ints;
+// the kernel sees raw pointers via FlatFormulaView. Literals are Lit (Minisat-encoded);
 // clause offsets are size_t positions into the literal buffer.
 struct FlatFormulaView {
     std::size_t n_vars;
     std::size_t n_clauses;
     // flat: all clause literals concatenated
-    const int *literals; 
+    const Lit *literals;
     // size n_clauses + 1; clause c spans [offsets[c], offsets[c+1])
-    const std::size_t *clause_offsets; 
+    const std::size_t *clause_offsets;
 };
 
 struct FlatFormula {
     std::size_t n_vars = 0;
     std::size_t n_clauses = 0;
 
-    thrust::device_vector<int> literals;
+    thrust::device_vector<Lit> literals;
     thrust::device_vector<std::size_t> clause_offsets;
 
-    explicit FlatFormula(ParsedCnf const& cnf) 
+    explicit FlatFormula(ParsedCnf const& cnf)
         : n_vars{cnf.n_vars}
         , n_clauses{cnf.n_clauses}
-        , literals{cnf.literals_flat}
-        , clause_offsets{cnf.clause_offsets} {
-
-        };
+        , clause_offsets{cnf.clause_offsets}
+    {
+        auto h_lits = std::vector<Lit>{};
+        h_lits.reserve(cnf.literals_flat.size());
+        for (auto d : cnf.literals_flat) {
+            h_lits.push_back(Lit::fromDimacs(d));
+        }
+        literals = h_lits;
+    }
 
     FlatFormulaView view() const {
         return FlatFormulaView {

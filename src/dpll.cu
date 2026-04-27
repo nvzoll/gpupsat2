@@ -4,7 +4,7 @@
 
 namespace {
 
-__device__ bool should_stop(int *terminate_flag)
+DEVICE bool should_stop(int *terminate_flag)
 {
     auto term_ref = cuda::atomic_ref<int, cuda::thread_scope_device>{*terminate_flag};
     return term_ref.load(cuda::memory_order_acquire) != 0;
@@ -12,35 +12,35 @@ __device__ bool should_stop(int *terminate_flag)
 
 } // namespace
 
-__device__ auto DpllSolver::pickUnassigned() const -> cuda::std::optional<std::size_t>
+DEVICE auto DpllSolver::pickUnassigned() const -> cuda::std::optional<Var>
 {
-    for (std::size_t candidate : m_threadView.var_order) {
-        if (m_threadView.assign[candidate] == UNASSIGNED) {
-            return cuda::std::optional<std::size_t>{candidate};
+    for (Var candidate : m_threadView.var_order) {
+        if (m_threadView.assign[candidate] == LitVal::U) {
+            return cuda::std::optional<Var>{candidate};
         }
     }
     return cuda::std::nullopt;
 }
 
-__device__ void DpllSolver::decide(int var)
+DEVICE void DpllSolver::decide(Var var)
 {
     m_threadView.trail_lim[m_dl] = m_trailSize;
     m_threadView.decision_var[m_dl] = var;
-    m_threadView.branched[m_dl]  = 0;
-    m_twl.pushAssign(var + 1); // first try TRUE polarity (DIMACS-signed)
+    m_threadView.branched[m_dl] = 0;
+    m_twl.pushAssign(Lit{var, false}); // first try TRUE polarity (sign=false)
     m_dl += 1;
 }
 
-__device__ void DpllSolver::rewindTrailTo(std::size_t target)
+DEVICE void DpllSolver::rewindTrailTo(std::size_t target)
 {
     while (m_trailSize > target) {
         m_trailSize -= 1;
-        int L = m_threadView.trail[m_trailSize];
-        m_threadView.assign[var_of(L)] = UNASSIGNED;
+        Lit L = m_threadView.trail[m_trailSize];
+        m_threadView.assign[L.var()] = LitVal::U;
     }
 }
 
-__device__ bool DpllSolver::flipOrUnwind()
+DEVICE bool DpllSolver::flipOrUnwind()
 {
     // Pop already-flipped levels.
     while (m_dl > 0 && m_threadView.branched[m_dl - 1]) {
@@ -57,18 +57,18 @@ __device__ bool DpllSolver::flipOrUnwind()
     std::size_t target = m_threadView.trail_lim[m_dl - 1];
     rewindTrailTo(target);
 
-    int var = m_threadView.decision_var[m_dl - 1];
+    Var var = m_threadView.decision_var[m_dl - 1];
     // First branch always assigned TRUE (see decide); flip is FALSE.
-    m_threadView.assign[var] = ASSIGN_FALSE;
-    m_threadView.trail[m_trailSize] = -(var + 1);
+    m_threadView.assign[var] = LitVal::F;
+    m_threadView.trail[m_trailSize] = Lit{var, true}; // flipped polarity (sign=true)
     m_trailSize += 1;
     m_threadView.branched[m_dl - 1] = 1;
     m_propHead = target;
-    
+
     return true;
 }
 
-__device__ int DpllSolver::solve(int *terminate_flag)
+DEVICE int DpllSolver::solve(int *terminate_flag)
 {
     if (m_twl.init() == BcpResult::CONFLICT) {
         return VERDICT_UNSAT;
@@ -88,7 +88,7 @@ __device__ int DpllSolver::solve(int *terminate_flag)
             return VERDICT_SAT;
         }
 
-        decide(static_cast<int>(next_v.value()));
+        decide(next_v.value());
 
         // Propagate to fixpoint, backtracking on conflicts.
         while (true) {

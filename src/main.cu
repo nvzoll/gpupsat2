@@ -14,114 +14,118 @@
 
 #include "cnf.h"
 #include "formula.cuh"
-#include "solver.cuh"
+#include "solver.cuh" 
 
 namespace {
+    struct Args {
+        std::string_view input{};
+        std::size_t blocks = 1;
+        std::size_t threads = 32;
+        bool quiet = false;
 
-struct Args {
-    std::string_view input{};
-    std::size_t blocks = 1;
-    std::size_t threads = 32;
-    bool quiet = false;
+        explicit Args(std::vector<std::string_view> const& arg_view) {
+            for (auto i = 1; i < arg_view.size(); ++i) {
+                auto a = arg_view[i];
 
-    explicit Args(std::vector<std::string_view> const& arg_view) {
-        for (auto i = 1; i < arg_view.size(); ++i) {
-            auto a = arg_view[i];
-            
-            auto key_val = [&](auto key) -> auto {
-                if (i + 1 >= arg_view.size()) {
-                    std::fprintf(stderr, "missing value for key %s\n", key.data());
+                auto key_val = [&](auto key) -> auto {
+                    if (i + 1 >= arg_view.size()) {
+                        std::fprintf(stderr, "missing value for key %s\n", key.data());
+                        std::exit(2);
+                    }
+
+                    i += 1;
+                    return arg_view[i];
+                    };
+
+                if (a == "-i" || a == "--input") {
+                    input = key_val(a);
+                }
+                else if (a == "-b" || a == "--blocks") {
+                    blocks = std::atoi(key_val(a).data());
+                }
+                else if (a == "-t" || a == "--threads") {
+                    threads = std::atoi(key_val(a).data());
+                }
+                else if (a == "-q" || a == "--quiet") {
+                    quiet = true;
+                }
+                else if (a == "-h" || a == "--help") {
+                    std::printf("thrusted: portfolio DPLL on GPU\n"
+                        "  -i, --input <file>   DIMACS CNF file (required)\n"
+                        "  -b, --blocks N       grid blocks (default 1)\n"
+                        "  -t, --threads N      threads per block (default 32)\n"
+                        "  -q, --quiet          suppress info output\n");
+                    std::exit(0);
+                }
+                else {
+                    std::fprintf(stderr, "unknown arg: %s\n", a.data());
                     std::exit(2);
                 }
+            }
 
-                i += 1;
-                return arg_view[i];
-            };
-            
-            if (a == "-i" || a == "--input") {
-                input = key_val(a);
-            } else if (a == "-b" || a == "--blocks") {
-                blocks = std::atoi(key_val(a).data());
-            } else if (a == "-t" || a == "--threads") {
-                threads = std::atoi(key_val(a).data());
-            } else if (a == "-q" || a == "--quiet") {
-                quiet = true;
-            } else if (a == "-h" || a == "--help") {
-                std::printf("thrusted: portfolio DPLL on GPU\n"
-                            "  -i, --input <file>   DIMACS CNF file (required)\n"
-                            "  -b, --blocks N       grid blocks (default 1)\n"
-                            "  -t, --threads N      threads per block (default 32)\n"
-                            "  -q, --quiet          suppress info output\n");
-                std::exit(0);
-            } else {
-                std::fprintf(stderr, "unknown arg: %s\n", a.data());
+            if (input.empty()) {
+                std::fprintf(stderr, "input file required (-i <file>)\n");
                 std::exit(2);
             }
-        }
-        
-        if (input.empty()) {
-            std::fprintf(stderr, "input file required (-i <file>)\n");
-            std::exit(2);
-        }
-        
-        if (blocks < 1 || threads < 1) {
-            std::fprintf(stderr, "blocks and threads must be >= 1\n");
-            std::exit(2);
-        }
+
+            if (blocks < 1 || threads < 1) {
+                std::fprintf(stderr, "blocks and threads must be >= 1\n");
+                std::exit(2);
+            }
+        };
     };
-};
 
-bool verify_assignment(ParsedCnf const& cnf, std::vector<int8_t> const& assignment)
-{
-    for (auto c = 0; c < cnf.n_clauses; ++c) {
-        bool sat = false;
+    bool verify_assignment(ParsedCnf const& cnf, std::vector<LitVal> const& assignment)
+    {
+        for (auto c = 0; c < cnf.n_clauses; ++c) {
+            bool sat = false;
 
-        std::size_t begin = cnf.clause_offsets[c];
-        std::size_t end = cnf.clause_offsets[c + 1];
+            std::size_t begin = cnf.clause_offsets[c];
+            std::size_t end = cnf.clause_offsets[c + 1];
 
-        for (auto k = begin; k < end; ++k) {
-            int lit = cnf.literals_flat[k];
-            std::size_t v = std::abs(lit) - 1;
+            for (auto k = begin; k < end; ++k) {
+                int lit = cnf.literals_flat[k];
+                std::size_t v = std::abs(lit) - 1;
 
-            int want = (lit > 0) ? 1 : 0;
+                LitVal want = (lit > 0) ? LitVal::T : LitVal::F;
 
-            if (assignment[v] == want) {
-                sat = true;
-                break;
+                if (assignment[v] == want) {
+                    sat = true;
+                    break;
+                }
+            }
+
+            if (!sat) {
+                return false;
             }
         }
 
-        if (!sat) {
-            return false;
+        return true;
+    }
+
+    void print_solution(std::size_t n_vars, std::vector<LitVal> const& assignment)
+    {
+        for (auto v = 0; v < n_vars; ++v) {
+            int sign_lit = (assignment[v] == LitVal::F) ? -1 : +1;
+            std::printf("%d ", sign_lit * (static_cast<int>(v) + 1));
         }
+        std::printf("0\n");
     }
 
-    return true;
-}
+    bool cuda_check(cudaError_t err, const char* what)
+    {
+        if (err != cudaSuccess) {
+            std::fprintf(stderr, "cuda error (%s): %s\n", what, cudaGetErrorString(err));
+        }
 
-void print_solution(std::size_t n_vars, std::vector<int8_t> const& assignment)
-{
-    for (auto v = 0; v < n_vars; ++v) {
-        int sign_lit = (assignment[v] == 0) ? -1 : +1;
-        std::printf("%d ", sign_lit * (static_cast<int>(v) + 1));
+        return err == cudaSuccess;
     }
-    std::printf("0\n");
-}
-
-bool cuda_check(cudaError_t err, const char *what)
-{
-    if (err != cudaSuccess) {
-        std::fprintf(stderr, "cuda error (%s): %s\n", what, cudaGetErrorString(err));
-    }
-
-    return err == cudaSuccess;
-}
 
 } // namespace
 
-int main(int argc, const char *argv[])
+int main(int argc, const char* argv[])
 {
-    Args args({argv, argv + static_cast<std::ptrdiff_t>(argc)});
+    Args args({ argv, argv + static_cast<std::ptrdiff_t>(argc) });
     ParsedCnf cnf(args.input);
 
     if (!args.quiet) {
@@ -145,12 +149,12 @@ int main(int argc, const char *argv[])
     std::size_t n_threads_total = args.blocks * args.threads;
     std::size_t arena_cap = n_threads_total * cnf.n_vars;
 
-    auto assignment = thrust::device_vector<int8_t>(arena_cap);
-    auto decision_var = thrust::device_vector<int>(arena_cap);
+    auto assignment = thrust::device_vector<LitVal>(arena_cap);
+    auto decision_var = thrust::device_vector<Var>(arena_cap);
     auto branched = thrust::device_vector<uint8_t>(arena_cap);
     auto var_order = thrust::device_vector<std::size_t>{};
 
-    thrust::fill(assignment.begin(), assignment.end(), -1);
+    thrust::fill(assignment.begin(), assignment.end(), LitVal::U);
     thrust::fill(branched.begin(), branched.end(), 0);
 
     {
@@ -179,18 +183,16 @@ int main(int argc, const char *argv[])
 
     auto h_watch_offset = std::vector<std::size_t>(n_lits_idx + 1, 0);
     {
-        // count occurrences per signed-lit bucket
-        for (auto lit : cnf.literals_flat) {
-            std::size_t v  = (lit > 0 ? lit : -lit) - 1;
-            std::size_t li = 2 * v + (lit > 0 ? 0u : 1u);
-            h_watch_offset[li + 1] += 1;
+        // count occurrences per Lit bucket
+        for (auto d : cnf.literals_flat) {
+            h_watch_offset[Lit::fromDimacs(d).idx() + 1] += 1;
         }
         // prefix-sum into start offsets
         for (std::size_t i = 1; i <= n_lits_idx; i += 1) {
             h_watch_offset[i] += h_watch_offset[i - 1];
         }
-        // h_watch_offset[n_lits_idx] now equals total_lit_occ
     }
+    
     auto watch_offset = thrust::device_vector<std::size_t>(h_watch_offset);
 
     std::size_t watch_data_cap = n_threads_total * total_lit_occ;
@@ -202,30 +204,30 @@ int main(int argc, const char *argv[])
     auto watch_data = thrust::device_vector<Watcher>(watch_data_cap);
     auto watch_size = thrust::device_vector<std::size_t>(watch_size_cap);
     auto watched_pos = thrust::device_vector<std::size_t>(watched_pos_cap);
-    auto trail = thrust::device_vector<int>(trail_cap);
+    auto trail = thrust::device_vector<Lit>(trail_cap);
     auto trail_lim = thrust::device_vector<std::size_t>(trail_lim_cap);
 
     if (!args.quiet) {
         std::size_t bytes =
-            sizeof(int8_t)      * arena_cap +          // assignment
-            sizeof(int)         * arena_cap +          // decision_var
-            sizeof(uint8_t)     * arena_cap +          // branched
-            sizeof(std::size_t) * arena_cap +          // var_order
-            sizeof(Watcher)     * watch_data_cap +     // watch_data
-            sizeof(std::size_t) * watch_size_cap +     // watch_size
-            sizeof(std::size_t) * watched_pos_cap +    // watched_pos
-            sizeof(int)         * trail_cap +          // trail (DIMACS-signed lits)
-            sizeof(std::size_t) * trail_lim_cap +      // trail_lim
-            sizeof(std::size_t) * (n_lits_idx + 1);    // watch_offset (shared)
+            sizeof(LitVal) * arena_cap +   
+            sizeof(Var) * arena_cap +  
+            sizeof(uint8_t) * arena_cap +  
+            sizeof(std::size_t) * arena_cap + 
+            sizeof(Watcher) * watch_data_cap +  
+            sizeof(std::size_t) * watch_size_cap + 
+            sizeof(std::size_t) * watched_pos_cap + 
+            sizeof(Lit) * trail_cap +
+            sizeof(std::size_t) * trail_lim_cap + 
+            sizeof(std::size_t) * (n_lits_idx + 1);
         std::printf("Arenas: ~%.2f MB device memory (lit_occ=%zu, threads=%zu)\n",
-                    bytes / (1024.0 * 1024.0), total_lit_occ, n_threads_total);
+            bytes / (1024.0 * 1024.0), total_lit_occ, n_threads_total);
     }
 
     auto terminate_flag = thrust::device_vector<int>(1, 0);
     auto winner_thread = thrust::device_vector<int>(1, -1);
     auto result_status = thrust::device_vector<int>(1, VERDICT_UNDEF);
 
-    ArenaCtx arena {
+    ArenaCtx arena{
         .assignment = thrust::raw_pointer_cast(assignment.data()),
         .decision_var = thrust::raw_pointer_cast(decision_var.data()),
         .branched = thrust::raw_pointer_cast(branched.data()),
@@ -239,24 +241,24 @@ int main(int argc, const char *argv[])
     };
 
     auto t0 = std::chrono::steady_clock::now();
-    
-    portfolio_dpll<<<args.blocks, args.threads>>>(
+
+    portfolio_dpll<< <args.blocks, args.threads >> >(
         flat.view(),
-        static_cast<int>(n_threads_total), 
+        static_cast<int>(n_threads_total),
         arena,
         thrust::raw_pointer_cast(terminate_flag.data()),
         thrust::raw_pointer_cast(winner_thread.data()),
         thrust::raw_pointer_cast(result_status.data())
     );
-    
+
     if (!cuda_check(cudaGetLastError(), "kernel launch")) {
         return 1;
     }
-    
-    if (!cuda_check(cudaDeviceSynchronize(), "kernel sync")) { 
+
+    if (!cuda_check(cudaDeviceSynchronize(), "kernel sync")) {
         return 1;
     }
-    
+
     auto t1 = std::chrono::steady_clock::now();
     double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
 
@@ -271,22 +273,22 @@ int main(int argc, const char *argv[])
         std::printf("UNSATISFIABLE\n");
         return 0;
     }
-    
+
     if (h_status == VERDICT_SAT) {
         std::printf("SATISFIABLE\n");
-        std::vector<int8_t> h_assign(cnf.n_vars);
-        
+        std::vector<LitVal> h_assign(cnf.n_vars);
+
         thrust::copy(
             assignment.begin() + static_cast<size_t>(h_winner) * cnf.n_vars,
             assignment.begin() + static_cast<size_t>(h_winner + 1) * cnf.n_vars,
             h_assign.begin()
         );
-        
+
         print_solution(cnf.n_vars, h_assign);
-        
+
         bool verified = verify_assignment(cnf, h_assign);
         std::printf("Solution %s\n", verified ? "was verified" : "was not verified");
-        
+
         return verified ? 0 : 4;
     }
 
