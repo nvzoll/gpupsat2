@@ -87,9 +87,8 @@ ParsedCnf::PreprocessResult ParsedCnf::preprocess()
     clauses.reserve(n_clauses);
 
     for (std::size_t c = 0; c < n_clauses; ++c) {
-        std::size_t begin = clause_offsets[c];
-        std::size_t end = clause_offsets[c + 1];
-        clauses.emplace_back(literals_flat.begin() + begin, literals_flat.begin() + end);
+        auto lits = clauseLits(c);
+        clauses.emplace_back(lits.begin(), lits.end());
     }
 
     // Pass A: dedupe within each clause; drop tautologies; reject empty clauses.

@@ -25,7 +25,7 @@ namespace {
 
         explicit Args(std::vector<std::string_view> const& arg_view) {
             for (auto i = 1; i < arg_view.size(); ++i) {
-                auto a = arg_view[i];
+                auto& a = arg_view[i];
 
                 auto key_val = [&](auto key) -> auto {
                     if (i + 1 >= arg_view.size()) {
@@ -80,13 +80,8 @@ namespace {
         for (auto c = 0; c < cnf.n_clauses; ++c) {
             bool sat = false;
 
-            std::size_t begin = cnf.clause_offsets[c];
-            std::size_t end = cnf.clause_offsets[c + 1];
-
-            for (auto k = begin; k < end; ++k) {
-                int lit = cnf.literals_flat[k];
-                std::size_t v = std::abs(lit) - 1;
-
+            for (int lit : cnf.clauseLits(c)) {
+                auto v = static_cast<size_t>(std::abs(lit)) - 1;
                 LitVal want = (lit > 0) ? LitVal::T : LitVal::F;
 
                 if (assignment[v] == want) {
@@ -139,7 +134,7 @@ int main(int argc, const char* argv[])
         std::printf("UNSATISFIABLE\n");
         return 0;
     }
-    
+
     if (!args.quiet) {
         std::printf("Preprocess: clauses %zu -> %zu, lits %zu -> %zu\n",
             orig_n_clauses, cnf.n_clauses, orig_n_lits, cnf.literals_flat.size());
@@ -192,7 +187,7 @@ int main(int argc, const char* argv[])
             h_watch_offset[i] += h_watch_offset[i - 1];
         }
     }
-    
+
     auto watch_offset = thrust::device_vector<std::size_t>(h_watch_offset);
 
     std::size_t watch_data_cap = n_threads_total * total_lit_occ;

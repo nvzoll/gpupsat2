@@ -2,15 +2,11 @@
 
 #include <cuda/atomic>
 
-namespace {
-
-DEVICE bool should_stop(int *terminate_flag)
+DEVICE bool DpllSolver::shouldStop(int *terminate_flag)
 {
     auto term_ref = cuda::atomic_ref<int, cuda::thread_scope_device>{*terminate_flag};
     return term_ref.load(cuda::memory_order_acquire) != 0;
 }
-
-} // namespace
 
 DEVICE auto DpllSolver::pickUnassigned() const -> cuda::std::optional<Var>
 {
@@ -91,7 +87,7 @@ DEVICE int DpllSolver::solve(int *terminate_flag)
     }
 
     while (true) {
-        if (should_stop(terminate_flag)) {
+        if (shouldStop(terminate_flag)) {
             return VERDICT_UNDEF;
         }
 

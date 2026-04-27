@@ -2,6 +2,9 @@
 
 #include "solver.cuh"
 
+constexpr const float ACTIVITY_MULTIPLIER = 1e-30f;
+constexpr const float ACTIVITY_THRESHOLD = 1e30f;
+
 // Two-watched-literals propagator. Owns the watcher arenas; shares assign and trail
 // (and the trail_size / prop_head ints) with the surrounding solver via references.
 class TwlPropagator {
@@ -62,22 +65,21 @@ private:
 
     DEVICE INLINE void bumpVar(Var v) {
         float a = m_threadView.activity[v] + m_varInc;
-        if (a > 1e30f) {
+        
+        if (a > ACTIVITY_THRESHOLD) {
             for (auto& x : m_threadView.activity) {
-                x *= 1e-30f;
+                x *= ACTIVITY_MULTIPLIER;
             }
-            a *= 1e-30f;
-            m_varInc *= 1e-30f;
+            a *= ACTIVITY_MULTIPLIER;
+            m_varInc *= ACTIVITY_MULTIPLIER;
         }
+        
         m_threadView.activity[v] = a;
     }
 
     DEVICE INLINE void bumpClause(std::size_t c) {
-        std::size_t begin = m_formula.clause_offsets[c];
-        std::size_t end = m_formula.clause_offsets[c + 1];
-        
-        for (std::size_t k = begin; k < end; ++k) {
-            bumpVar(m_formula.literals[k].var());
+        for (Lit L : m_formula.clauseLits(c)) {
+            bumpVar(L.var());
         }
     }
 };

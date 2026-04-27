@@ -52,4 +52,6 @@ private:
     // Unwind already-flipped levels; flip the deepest still-open decision.
     // Returns false if backtrack reaches level 0 (UNSAT proven).
     DEVICE bool flipOrUnwind();
+
+    DEVICE static bool shouldStop(int *terminate_flag);
 };

@@ -7,16 +7,14 @@ DEVICE BcpResult TwlPropagator::init()
     }
 
     for (std::size_t c = 0; c < m_formula.n_clauses; ++c) {
-        std::size_t begin = m_formula.clause_offsets[c];
-        std::size_t end = m_formula.clause_offsets[c + 1];
-        std::size_t len = end - begin;
+        ClauseView lits = m_formula.clauseLits(c);
 
-        if (len == 0) {
+        if (lits.empty()) {
             return BcpResult::CONFLICT;
         }
-        
-        if (len == 1) {
-            Lit L = m_formula.literals[begin];
+
+        if (lits.size() == 1) {
+            Lit L = lits[0];
             // Sentinel slots; this clause has no watcher entry, so they're never read.
             m_threadView.watched_pos[2 * c + 0] = 0;
             m_threadView.watched_pos[2 * c + 1] = 0;
@@ -30,8 +28,8 @@ DEVICE BcpResult TwlPropagator::init()
             continue;
         }
 
-        Lit L0 = m_formula.literals[begin + 0];
-        Lit L1 = m_formula.literals[begin + 1];
+        Lit L0 = lits[0];
+        Lit L1 = lits[1];
 
         m_threadView.watched_pos[2 * c + 0] = 0;
         m_threadView.watched_pos[2 * c + 1] = 1;
@@ -65,12 +63,11 @@ DEVICE BcpResult TwlPropagator::propagate()
             std::size_t c = w.clause_idx;
             std::size_t p0 = m_threadView.watched_pos[2 * c + 0];
             std::size_t p1 = m_threadView.watched_pos[2 * c + 1];
-            std::size_t begin = m_formula.clause_offsets[c];
-            std::size_t end = m_formula.clause_offsets[c + 1];
-            std::size_t len = end - begin;
+            ClauseView lits = m_formula.clauseLits(c);
+            std::size_t len = lits.size();
 
-            Lit L0 = m_formula.literals[begin + p0];
-            Lit L1 = m_formula.literals[begin + p1];
+            Lit L0 = lits[p0];
+            Lit L1 = lits[p1];
 
             // Identify which slot held ~L. Track BOTH the slot index (for writing back
             // to watched_pos) and the slice positions (for the skip-mask in the search).
@@ -108,7 +105,7 @@ DEVICE BcpResult TwlPropagator::propagate()
                     continue;
                 }
 
-                Lit Lk = m_formula.literals[begin + k];
+                Lit Lk = lits[k];
                 if (valueOf(Lk) != LitVal::F) {
                     found = k;
                     did_find = true;
@@ -117,7 +114,7 @@ DEVICE BcpResult TwlPropagator::propagate()
             }
 
             if (did_find) {
-                Lit Lf = m_formula.literals[begin + found];
+                Lit Lf = lits[found];
                 // Swap-and-pop out of bucket nb.
                 std::size_t last = m_threadView.watch_size[nb] - 1;
                 m_threadView.watch_data[base + i] = m_threadView.watch_data[base + last];

@@ -2,10 +2,14 @@
 
 #include <vector>
 
+#include <cuda/std/span>
+
 #include <thrust/device_vector.h>
 
 #include "cnf.h"
 #include "lit.cuh"
+
+using ClauseView = cuda::std::span<const Lit>;
 
 // Flat structure-of-arrays clause storage. Owned by the host via the two thrust vectors;
 // the kernel sees raw pointers via FlatFormulaView. Literals are Lit (Minisat-encoded);
@@ -17,6 +21,12 @@ struct FlatFormulaView {
     const Lit *literals;
     // size n_clauses + 1; clause c spans [offsets[c], offsets[c+1])
     const std::size_t *clause_offsets;
+
+    DEVICE ClauseView clauseLits(std::size_t c) const {
+        std::size_t begin = clause_offsets[c];
+        std::size_t end = clause_offsets[c + 1];
+        return ClauseView{literals + begin, end - begin};
+    }
 };
 
 struct FlatFormula {

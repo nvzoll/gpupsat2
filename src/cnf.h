@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <span>
 #include <vector>
 #include <string_view>
 
@@ -19,4 +20,10 @@ struct ParsedCnf {
     explicit ParsedCnf(std::string_view path);
 
     PreprocessResult preprocess();
+
+    std::span<const int> clauseLits(std::size_t c) const {
+        std::size_t begin = clause_offsets[c];
+        std::size_t end = clause_offsets[c + 1];
+        return std::span<const int>{literals_flat.data() + begin, end - begin};
+    }
 };

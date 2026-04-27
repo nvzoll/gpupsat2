@@ -39,7 +39,7 @@ struct Lit {
     HOSTDEVICE LitVal polarity() const { return (x & 1) ? LitVal::F : LitVal::T; }
     HOSTDEVICE std::size_t idx() const { return static_cast<std::size_t>(x); }
 
-    HOSTDEVICE Lit operator~()const { return Lit{ x ^ 1 }; }
+    HOSTDEVICE Lit operator~() const { return Lit{ x ^ 1 }; }
 
     HOSTDEVICE int dimacs() const {
         int v = static_cast<int>(var()) + 1;
