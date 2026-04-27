@@ -12,22 +12,20 @@ __device__ bool should_stop(int *terminate_flag)
 
 } // namespace
 
-__device__ bool DpllSolver::pickUnassigned(std::size_t& out_var) const
+__device__ auto DpllSolver::pickUnassigned() const -> cuda::std::optional<std::size_t>
 {
-    for (auto i = 0; i < m_formula.n_vars; ++i) {
-        std::size_t candidate = m_threadView.var_order[i];
+    for (std::size_t candidate : m_threadView.var_order) {
         if (m_threadView.assign[candidate] == UNASSIGNED) {
-            out_var = candidate;
-            return true;
+            return cuda::std::optional<std::size_t>{candidate};
         }
     }
-    return false;
+    return cuda::std::nullopt;
 }
 
 __device__ void DpllSolver::decide(int var)
 {
     m_threadView.trail_lim[m_dl] = m_trailSize;
-    m_threadView.decision_var[m_dl]   = var;
+    m_threadView.decision_var[m_dl] = var;
     m_threadView.branched[m_dl]  = 0;
     m_twl.pushAssign(var + 1); // first try TRUE polarity (DIMACS-signed)
     m_dl += 1;
@@ -66,6 +64,7 @@ __device__ bool DpllSolver::flipOrUnwind()
     m_trailSize += 1;
     m_threadView.branched[m_dl - 1] = 1;
     m_propHead = target;
+    
     return true;
 }
 
@@ -84,18 +83,19 @@ __device__ int DpllSolver::solve(int *terminate_flag)
             return VERDICT_UNDEF;
         }
 
-        std::size_t next_v = 0;
-        if (!pickUnassigned(next_v)) {
+        auto next_v = pickUnassigned();
+        if (!next_v) {
             return VERDICT_SAT;
         }
 
-        decide(static_cast<int>(next_v));
+        decide(static_cast<int>(next_v.value()));
 
         // Propagate to fixpoint, backtracking on conflicts.
         while (true) {
             if (m_twl.propagate() == BcpResult::OK) {
                 break;
             }
+            
             if (!flipOrUnwind()) {
                 return VERDICT_UNSAT;
             }

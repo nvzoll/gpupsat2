@@ -2,19 +2,19 @@
 
 __device__ BcpResult TwlPropagator::init()
 {
-    std::size_t n_buckets = m_formula.n_vars * 2;
-    for (std::size_t b = 0; b < n_buckets; b += 1) {
-        m_threadView.watch_size[b] = 0;
+    for (auto& s : m_threadView.watch_size) {
+        s = 0;
     }
 
-    for (std::size_t c = 0; c < m_formula.n_clauses; c += 1) {
+    for (std::size_t c = 0; c < m_formula.n_clauses; ++c) {
         std::size_t begin = m_formula.clause_offsets[c];
-        std::size_t end   = m_formula.clause_offsets[c + 1];
-        std::size_t len   = end - begin;
+        std::size_t end = m_formula.clause_offsets[c + 1];
+        std::size_t len = end - begin;
 
         if (len == 0) {
             return BcpResult::CONFLICT;
         }
+        
         if (len == 1) {
             int L = m_formula.literals[begin];
             // Sentinel slots; this clause has no watcher entry, so they're never read.
@@ -32,11 +32,14 @@ __device__ BcpResult TwlPropagator::init()
 
         int L0 = m_formula.literals[begin + 0];
         int L1 = m_formula.literals[begin + 1];
+        
         m_threadView.watched_pos[2 * c + 0] = 0;
         m_threadView.watched_pos[2 * c + 1] = 1;
+        
         watchAppend(lit_idx(L0), static_cast<int>(c), L1);
         watchAppend(lit_idx(L1), static_cast<int>(c), L0);
     }
+    
     return BcpResult::OK;
 }
 
@@ -71,14 +74,22 @@ __device__ BcpResult TwlPropagator::propagate()
 
             // Identify which slot held ~L. Track BOTH the slot index (for writing back
             // to watched_pos) and the slice positions (for the skip-mask in the search).
-            std::size_t falsified_slot;
-            std::size_t falsified_pos;
-            std::size_t keep_pos;
-            int         L_keep;
+            std::size_t falsified_slot = 0;
+            std::size_t falsified_pos = 0;
+            std::size_t keep_pos = 0;
+            
+            int L_keep = 0;
+            
             if (L0 == -L) {
-                falsified_slot = 0; falsified_pos = p0; keep_pos = p1; L_keep = L1;
+                falsified_slot = 0; 
+                falsified_pos = p0; 
+                keep_pos = p1; 
+                L_keep = L1;
             } else {
-                falsified_slot = 1; falsified_pos = p1; keep_pos = p0; L_keep = L0;
+                falsified_slot = 1; 
+                falsified_pos = p1; 
+                keep_pos = p0; 
+                L_keep = L0;
             }
 
             // Kept watch already true → clause sat; refresh blocker, leave watch in place.
@@ -89,12 +100,14 @@ __device__ BcpResult TwlPropagator::propagate()
             }
 
             // Search for a non-false lit at a position other than the two watched ones.
-            std::size_t found    = 0;
-            bool        did_find = false;
+            std::size_t found = 0;
+            bool did_find = false;
+            
             for (std::size_t k = 0; k < len; k += 1) {
                 if (k == falsified_pos || k == keep_pos) {
                     continue;
                 }
+                
                 int Lk = m_formula.literals[begin + k];
                 if (valueOf(Lk) != LitVal::F) {
                     found = k;

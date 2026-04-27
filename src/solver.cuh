@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <cuda/std/span>
+
 #include "formula.cuh"
 
 // Watcher list entry. blocker_lit is a non-falsified lit in the clause used as
@@ -44,39 +46,42 @@ struct ArenaCtx {
     const std::size_t *watch_offset; // 2 * n_vars + 1 entries (prefix-sum of bucket capacities)
 };
 
-// Per-thread slice of an ArenaCtx. All pointers are already offset to this thread's
-// region; watch_offset is the one shared, read-only array.
+// Per-thread slice of an ArenaCtx. Each span is already offset to this thread's
+// region; watch_offset is the one shared, read-only span.
 struct ThreadView {
-    int8_t *assign;
-    int *decision_var;
-    uint8_t *branched;
-    const std::size_t *var_order;
-    int *trail;
-    std::size_t *trail_lim;
-    Watcher *watch_data;
-    std::size_t *watch_size;
-    std::size_t *watched_pos;
-    const std::size_t *watch_offset;
+    cuda::std::span<int8_t> assign;
+    cuda::std::span<int> decision_var;
+    cuda::std::span<uint8_t> branched;
+    cuda::std::span<const std::size_t> var_order;
+    cuda::std::span<int> trail;
+    cuda::std::span<std::size_t> trail_lim;
+    cuda::std::span<Watcher> watch_data;
+    cuda::std::span<std::size_t> watch_size;
+    cuda::std::span<std::size_t> watched_pos;
+    cuda::std::span<const std::size_t> watch_offset;
 
     __device__ ThreadView(FlatFormulaView f, ArenaCtx const& a, int tid)
     {
-        std::ptrdiff_t t = tid;
-        std::ptrdiff_t v_off = t * static_cast<std::ptrdiff_t>(f.n_vars);
-        std::ptrdiff_t b_off = t * 2 * static_cast<std::ptrdiff_t>(f.n_vars);
-        std::ptrdiff_t p_off = t * 2 * static_cast<std::ptrdiff_t>(f.n_clauses);
-        std::ptrdiff_t total_lit_occ = static_cast<std::ptrdiff_t>(a.watch_offset[2 * f.n_vars]);
-        std::ptrdiff_t w_off = t * total_lit_occ;
+        auto t = static_cast<std::ptrdiff_t>(tid);
+        auto v_off = t * static_cast<std::ptrdiff_t>(f.n_vars);
+        auto b_off = t * 2 * static_cast<std::ptrdiff_t>(f.n_vars);
+        auto p_off = t * 2 * static_cast<std::ptrdiff_t>(f.n_clauses);
+        auto total_lit_occ = static_cast<std::ptrdiff_t>(a.watch_offset[2 * f.n_vars]);
+        auto w_off = t * total_lit_occ;
 
-        assign = a.assignment + v_off;
-        decision_var = a.decision_var + v_off;
-        branched = a.branched + v_off;
-        var_order = a.var_order + v_off;
-        trail = a.trail + v_off;
-        trail_lim = a.trail_lim + v_off;
-        watch_data = a.watch_data + w_off;
-        watch_size = a.watch_size + b_off;
-        watched_pos = a.watched_pos  + p_off;
-        watch_offset = a.watch_offset;
+        assign = cuda::std::span<int8_t>{a.assignment + v_off, f.n_vars};
+        decision_var = cuda::std::span<int>{a.decision_var + v_off, f.n_vars};
+        branched = cuda::std::span<uint8_t>{a.branched + v_off, f.n_vars};
+        
+        var_order = cuda::std::span<const std::size_t>{a.var_order + v_off, f.n_vars};
+        
+        trail = cuda::std::span<int>{a.trail + v_off, f.n_vars};
+        trail_lim = cuda::std::span<std::size_t>{a.trail_lim + v_off, f.n_vars};
+        
+        watch_data = cuda::std::span<Watcher>{a.watch_data + w_off, static_cast<std::size_t>(total_lit_occ)};
+        watch_size = cuda::std::span<std::size_t>{a.watch_size + b_off, 2 * f.n_vars};
+        watched_pos = cuda::std::span<std::size_t>{a.watched_pos + p_off, 2 * f.n_clauses};
+        watch_offset = cuda::std::span<const std::size_t>{a.watch_offset, 2 * f.n_vars + 1};
     }
 };
 

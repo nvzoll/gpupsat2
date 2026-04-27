@@ -10,8 +10,10 @@
 struct FlatFormulaView {
     std::size_t n_vars;
     std::size_t n_clauses;
-    const int *literals; // flat: all clause literals concatenated
-    const std::size_t *clause_offsets; // size n_clauses + 1; clause c spans [offsets[c], offsets[c+1])
+    // flat: all clause literals concatenated
+    const int *literals; 
+    // size n_clauses + 1; clause c spans [offsets[c], offsets[c+1])
+    const std::size_t *clause_offsets; 
 };
 
 struct FlatFormula {

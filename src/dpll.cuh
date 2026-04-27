@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cuda/std/optional>
+
 #include "twl.cuh"
 
 // DPLL search loop driving the TWL propagator. Naive chronological backtracking,
@@ -12,8 +14,8 @@ public:
         , m_tid{tid}
         , m_twl{f, v, m_trailSize, m_propHead}
     {
-        for (auto i = 0; i < m_formula.n_vars; ++i) {
-            m_threadView.assign[i] = UNASSIGNED;
+        for (auto& v : m_threadView.assign) {
+            v = UNASSIGNED;
         }
     }
 
@@ -31,7 +33,7 @@ private:
 
     // Find the next unassigned variable per this thread's order. Returns true and
     // writes the var index to out_var if one exists; returns false if all are assigned.
-    __device__ bool pickUnassigned(std::size_t& out_var) const;
+    __device__ cuda::std::optional<std::size_t> pickUnassigned() const;
 
     __device__ void decide(int var);
 
