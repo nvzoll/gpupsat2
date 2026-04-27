@@ -15,11 +15,37 @@
 
 #include "cnf.h"
 #include "formula.cuh"
-#include "solver.cuh" 
+#include "solver.cuh"
 
 #define RAW_PTR thrust::raw_pointer_cast
 
 namespace {
+    class DeviceVecFactory {
+    public:
+        template<typename T>
+        auto vec(std::size_t n) -> thrust::device_vector<T> {
+            m_bytes += sizeof(T) * n;
+            return thrust::device_vector<T>(n);
+        }
+
+        template<typename T>
+        auto vec(std::size_t n, T const& fill) -> thrust::device_vector<T> {
+            m_bytes += sizeof(T) * n;
+            return thrust::device_vector<T>(n, fill);
+        }
+
+        template<typename T>
+        auto vec(std::vector<T> const& src) -> thrust::device_vector<T> {
+            m_bytes += sizeof(T) * src.size();
+            return thrust::device_vector<T>(src);
+        }
+
+        std::size_t getAllocatedBytes() const { return m_bytes; }
+
+    private:
+        std::size_t m_bytes = 0;
+    };
+
     struct Args {
         std::string_view input{};
 
@@ -172,10 +198,12 @@ int main(int argc, const char* argv[])
     std::size_t n_threads_total = args.blocks * args.threads;
     std::size_t arena_cap = n_threads_total * cnf.n_vars;
 
-    auto assignment = thrust::device_vector<LitVal>(arena_cap);
-    auto decision_lit = thrust::device_vector<Lit>(arena_cap);
-    auto phase = thrust::device_vector<LitVal>(arena_cap);
-    auto activity = thrust::device_vector<float>(arena_cap, 0.0);
+    DeviceVecFactory alloc;
+
+    auto assignment = alloc.vec<LitVal>(arena_cap);
+    auto decision_lit = alloc.vec<Lit>(arena_cap);
+    auto phase = alloc.vec<LitVal>(arena_cap);
+    auto activity = alloc.vec<float>(arena_cap, 0.0f);
 
     thrust::fill(assignment.begin(), assignment.end(), LitVal::U);
     thrust::fill(phase.begin(), phase.end(), LitVal::T);
@@ -201,7 +229,7 @@ int main(int argc, const char* argv[])
         }
     }
 
-    auto watch_offset = thrust::device_vector<std::size_t>(h_watch_offset);
+    auto watch_offset = alloc.vec<std::size_t>(h_watch_offset);
 
     std::size_t watch_data_cap = n_threads_total * total_lit_occ;
     std::size_t watch_size_cap = n_threads_total * n_lits_idx;
@@ -209,19 +237,19 @@ int main(int argc, const char* argv[])
     std::size_t trail_cap = n_threads_total * cnf.n_vars;
     std::size_t trail_lim_cap = n_threads_total * cnf.n_vars;
 
-    auto watch_data = thrust::device_vector<Watcher>(watch_data_cap);
-    auto watch_size = thrust::device_vector<std::size_t>(watch_size_cap);
-    auto watched_pos = thrust::device_vector<std::size_t>(watched_pos_cap);
-    auto trail = thrust::device_vector<Lit>(trail_cap);
-    auto trail_lim = thrust::device_vector<std::size_t>(trail_lim_cap);
+    auto watch_data = alloc.vec<Watcher>(watch_data_cap);
+    auto watch_size = alloc.vec<std::size_t>(watch_size_cap);
+    auto watched_pos = alloc.vec<std::size_t>(watched_pos_cap);
+    auto trail = alloc.vec<Lit>(trail_cap);
+    auto trail_lim = alloc.vec<std::size_t>(trail_lim_cap);
 
     // --- CDCL arenas (per-var analysis metadata) ---
 
-    auto reason = thrust::device_vector<int>(arena_cap);
-    auto level = thrust::device_vector<int>(arena_cap);
-    auto seen = thrust::device_vector<std::uint8_t>(arena_cap, 0);
-    auto to_clear = thrust::device_vector<Var>(arena_cap);
-    auto learn_buf = thrust::device_vector<Lit>(arena_cap);
+    auto reason = alloc.vec<int>(arena_cap);
+    auto level = alloc.vec<int>(arena_cap);
+    auto seen = alloc.vec<std::uint8_t>(arena_cap, std::uint8_t{0});
+    auto to_clear = alloc.vec<Var>(arena_cap);
+    auto learn_buf = alloc.vec<Lit>(arena_cap);
 
     // --- Learned-clause storage caps ---
 
@@ -256,41 +284,24 @@ int main(int argc, const char* argv[])
     
     std::size_t total_learned_watcher_per_thread = h_learned_watch_offset[n_lits_idx];
 
-    auto learned_watch_offset = thrust::device_vector<std::size_t>(h_learned_watch_offset);
-    auto learned_watch_data = thrust::device_vector<Watcher>(n_threads_total * total_learned_watcher_per_thread);
-    auto learned_watch_size = thrust::device_vector<std::size_t>(watch_size_cap, 0);
+    auto learned_watch_offset = alloc.vec<std::size_t>(h_learned_watch_offset);
+    auto learned_watch_data = alloc.vec<Watcher>(n_threads_total * total_learned_watcher_per_thread);
+    auto learned_watch_size = alloc.vec<std::size_t>(watch_size_cap, std::size_t{0});
 
-    auto learned_lits = thrust::device_vector<Lit>(n_threads_total * mll);
-    auto learned_offsets = thrust::device_vector<std::size_t>(n_threads_total * (mlc + 1), 0);
-    auto learned_lbd = thrust::device_vector<std::uint16_t>(n_threads_total * mlc);
-    auto learned_activity = thrust::device_vector<float>(n_threads_total * mlc, 0.0f);
+    auto learned_lits = alloc.vec<Lit>(n_threads_total * mll);
+    auto learned_offsets = alloc.vec<std::size_t>(n_threads_total * (mlc + 1), std::size_t{0});
+    auto learned_lbd = alloc.vec<std::uint16_t>(n_threads_total * mlc);
+    auto learned_activity = alloc.vec<float>(n_threads_total * mlc, 0.0f);
 
     if (!args.quiet) {
-        std::size_t bytes =
-            sizeof(LitVal) * arena_cap +
-            sizeof(Lit) * arena_cap +
-            sizeof(LitVal) * arena_cap +
-            sizeof(float) * arena_cap +
-            sizeof(Watcher) * watch_data_cap +
-            sizeof(std::size_t) * watch_size_cap +
-            sizeof(std::size_t) * watched_pos_cap +
-            sizeof(Lit) * trail_cap +
-            sizeof(std::size_t) * trail_lim_cap +
-            sizeof(std::size_t) * (n_lits_idx + 1) +
-            sizeof(int) * arena_cap +                     // reason
-            sizeof(int) * arena_cap +                     // level
-            sizeof(std::uint8_t) * arena_cap +            // seen
-            sizeof(Var) * arena_cap +                     // to_clear
-            sizeof(Lit) * arena_cap +                     // learn_buf
-            sizeof(Lit) * n_threads_total * mll +
-            sizeof(std::size_t) * n_threads_total * (mlc + 1) +
-            sizeof(std::uint16_t) * n_threads_total * mlc +
-            sizeof(float) * n_threads_total * mlc +
-            sizeof(Watcher) * n_threads_total * total_learned_watcher_per_thread +
-            sizeof(std::size_t) * watch_size_cap +        // learned_watch_size
-            sizeof(std::size_t) * (n_lits_idx + 1);       // learned_watch_offset
         std::printf("Arenas: ~%.2f MB device memory (lit_occ=%zu, threads=%zu, mlc=%zu, mll=%zu, learn_watchers/thread=%zu)\n",
-            bytes / (1024.0 * 1024.0), total_lit_occ, n_threads_total, mlc, mll, total_learned_watcher_per_thread);
+            alloc.getAllocatedBytes() / (1024.0 * 1024.0), 
+            total_lit_occ, 
+            n_threads_total, 
+            mlc, 
+            mll, 
+            total_learned_watcher_per_thread
+        );
     }
 
     auto terminate_flag = thrust::device_vector<int>(1, 0);
