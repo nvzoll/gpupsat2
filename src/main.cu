@@ -133,6 +133,18 @@ int main(int argc, const char* argv[])
             args.input.data(), cnf.n_vars, cnf.n_clauses, args.blocks, args.threads);
     }
 
+    std::size_t orig_n_clauses = cnf.n_clauses;
+    std::size_t orig_n_lits = cnf.literals_flat.size();
+    if (cnf.preprocess() == ParsedCnf::PreprocessResult::UNSAT) {
+        std::printf("UNSATISFIABLE\n");
+        return 0;
+    }
+    
+    if (!args.quiet) {
+        std::printf("Preprocess: clauses %zu -> %zu, lits %zu -> %zu\n",
+            orig_n_clauses, cnf.n_clauses, orig_n_lits, cnf.literals_flat.size());
+    }
+
     if (cnf.n_clauses == 0) {
         std::printf("SATISFIABLE\n");
 
