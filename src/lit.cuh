@@ -25,7 +25,7 @@ enum class LitVal : int8_t { U = -1, F = 0, T = 1 };
 struct Lit {
     int x;
 
-    HOSTDEVICE Lit() = default;
+    Lit() = default;
     HOSTDEVICE explicit Lit(int x_) : x{ x_ } {}
     HOSTDEVICE explicit Lit(Var v, bool sign) : x{ static_cast<int>(2 * v) + (sign ? 1 : 0) } {}
 

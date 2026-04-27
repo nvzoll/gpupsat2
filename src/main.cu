@@ -153,25 +153,11 @@ int main(int argc, const char* argv[])
     auto decision_lit = thrust::device_vector<Lit>(arena_cap);
     auto branched = thrust::device_vector<uint8_t>(arena_cap);
     auto phase = thrust::device_vector<LitVal>(arena_cap);
-    auto var_order = thrust::device_vector<std::size_t>{};
+    auto activity = thrust::device_vector<float>(arena_cap, 0.0);
 
     thrust::fill(assignment.begin(), assignment.end(), LitVal::U);
     thrust::fill(branched.begin(), branched.end(), 0);
     thrust::fill(phase.begin(), phase.end(), LitVal::T);
-
-    {
-        auto h_orders = std::vector<std::size_t>(arena_cap);
-
-        for (size_t t = 0; t < n_threads_total; ++t) {
-            auto perm = std::vector<std::size_t>(cnf.n_vars);
-
-            std::iota(perm.begin(), perm.end(), 0);
-            std::shuffle(perm.begin(), perm.end(), std::mt19937(static_cast<uint32_t>(t) ^ 0x9E3779B9u));
-            std::copy(perm.begin(), perm.end(), h_orders.begin() + t * cnf.n_vars);
-        }
-
-        var_order = h_orders;
-    }
 
     // --- Two-watched-literals arenas ---
     //
@@ -215,7 +201,7 @@ int main(int argc, const char* argv[])
             sizeof(Lit) * arena_cap +
             sizeof(uint8_t) * arena_cap +
             sizeof(LitVal) * arena_cap +
-            sizeof(std::size_t) * arena_cap +
+            sizeof(float) * arena_cap +
             sizeof(Watcher) * watch_data_cap +
             sizeof(std::size_t) * watch_size_cap +
             sizeof(std::size_t) * watched_pos_cap +
@@ -235,7 +221,7 @@ int main(int argc, const char* argv[])
         .decision_lit = thrust::raw_pointer_cast(decision_lit.data()),
         .branched = thrust::raw_pointer_cast(branched.data()),
         .phase = thrust::raw_pointer_cast(phase.data()),
-        .var_order = thrust::raw_pointer_cast(var_order.data()),
+        .activity = thrust::raw_pointer_cast(activity.data()),
         .watch_data = thrust::raw_pointer_cast(watch_data.data()),
         .watch_size = thrust::raw_pointer_cast(watch_size.data()),
         .watched_pos = thrust::raw_pointer_cast(watched_pos.data()),

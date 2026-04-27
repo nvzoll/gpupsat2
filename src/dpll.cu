@@ -14,12 +14,22 @@ DEVICE bool should_stop(int *terminate_flag)
 
 DEVICE auto DpllSolver::pickUnassigned() const -> cuda::std::optional<Var>
 {
-    for (Var candidate : m_threadView.var_order) {
-        if (m_threadView.assign[candidate] == LitVal::U) {
-            return cuda::std::optional<Var>{candidate};
+    cuda::std::optional<Var> best;
+    float best_act = -1.0f;
+    
+    for (Var v = 0; v < m_formula.n_vars; ++v) {
+        if (m_threadView.assign[v] != LitVal::U) {
+            continue;
+        }
+        
+        float a = m_threadView.activity[v];
+        if (a > best_act) {
+            best_act = a;
+            best = v;
         }
     }
-    return cuda::std::nullopt;
+    
+    return best;
 }
 
 DEVICE void DpllSolver::decide(Var var)

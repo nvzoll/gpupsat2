@@ -11,11 +11,13 @@ public:
             FlatFormulaView f,
             ThreadView const& v,
             std::size_t& trail_size,
-            std::size_t& prop_head
+            std::size_t& prop_head,
+            float& var_inc
         ) : m_formula{ f }
         , m_threadView{ v }
         , m_trailSize{ trail_size }
         , m_propHead{ prop_head }
+        , m_varInc{ var_inc }
     {
     }
 
@@ -41,12 +43,14 @@ private:
 
     std::size_t& m_trailSize;
     std::size_t& m_propHead;
+    float& m_varInc;
 
     DEVICE INLINE LitVal valueOf(Lit lit) const {
         LitVal cur = m_threadView.assign[lit.var()];
         if (cur == LitVal::U) {
             return LitVal::U;
         }
+        
         return cur == lit.polarity() ? LitVal::T : LitVal::F;
     }
 
@@ -54,5 +58,26 @@ private:
         std::size_t pos = m_threadView.watch_offset[bucket] + m_threadView.watch_size[bucket];
         m_threadView.watch_data[pos] = Watcher{ .clause_idx = clause_idx, .blocker_lit = blocker_lit };
         m_threadView.watch_size[bucket] += 1;
+    }
+
+    DEVICE INLINE void bumpVar(Var v) {
+        float a = m_threadView.activity[v] + m_varInc;
+        if (a > 1e30f) {
+            for (auto& x : m_threadView.activity) {
+                x *= 1e-30f;
+            }
+            a *= 1e-30f;
+            m_varInc *= 1e-30f;
+        }
+        m_threadView.activity[v] = a;
+    }
+
+    DEVICE INLINE void bumpClause(std::size_t c) {
+        std::size_t begin = m_formula.clause_offsets[c];
+        std::size_t end = m_formula.clause_offsets[c + 1];
+        
+        for (std::size_t k = begin; k < end; ++k) {
+            bumpVar(m_formula.literals[k].var());
+        }
     }
 };

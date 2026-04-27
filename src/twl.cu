@@ -138,6 +138,8 @@ DEVICE BcpResult TwlPropagator::propagate()
                 continue;
             }
             // L_keep is FALSE → clause empty under current assignment.
+            bumpClause(c);
+            m_varInc *= 1.0f / 0.95f;
             return BcpResult::CONFLICT;
         }
     }
