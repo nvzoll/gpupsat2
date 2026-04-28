@@ -10,7 +10,9 @@
 
 #define INLINE __forceinline__
 
-using Var = std::size_t;
+namespace cu = cuda::std;
+
+using Var = std::uint32_t;
 
 // Three-valued literal/assignment value. Stored in m_threadView.assign[var]
 // and returned by Lit::polarity() and TwlPropagator::valueOf().
@@ -37,7 +39,7 @@ struct Lit {
     HOSTDEVICE Var var() const { return static_cast<Var>(x) >> 1; }
     HOSTDEVICE bool sign() const { return (x & 1) != 0; }
     HOSTDEVICE LitVal polarity() const { return (x & 1) ? LitVal::F : LitVal::T; }
-    HOSTDEVICE std::size_t idx() const { return static_cast<std::size_t>(x); }
+    HOSTDEVICE std::uint32_t idx() const { return static_cast<std::uint32_t>(x); }
 
     HOSTDEVICE Lit operator~() const { return Lit{ x ^ 1 }; }
 

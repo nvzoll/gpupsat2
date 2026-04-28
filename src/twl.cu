@@ -1,7 +1,5 @@
 #include "twl.cuh"
 
-namespace cu = cuda::std;
-
 DEVICE BcpResult TwlPropagator::init()
 {
     for (auto& s : m_threadView.twl.watch_size) {
@@ -54,8 +52,8 @@ DEVICE BcpResult TwlPropagator::init()
 DEVICE auto TwlPropagator::walkBucket(
     Lit nL,
     cu::span<Watcher> data,
-    cu::span<std::size_t> sizes,
-    cu::span<const std::size_t> offsets
+    cu::span<std::uint32_t> sizes,
+    cu::span<const std::uint32_t> offsets
 ) -> cu::optional<int>
 {
     std::size_t nb = nL.idx();

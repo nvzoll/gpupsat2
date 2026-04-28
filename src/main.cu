@@ -17,9 +17,12 @@
 #include "formula.cuh"
 #include "solver.cuh"
 
-#define RAW_PTR thrust::raw_pointer_cast
-
 namespace {
+    template<typename T>
+    auto raw_ptr(thrust::device_vector<T>& v) -> T* {
+        return thrust::raw_pointer_cast(v.data());
+    }
+
     class DeviceVecFactory {
     public:
         template<typename T>
@@ -217,7 +220,7 @@ int main(int argc, const char* argv[])
     std::size_t total_lit_occ = cnf.literals_flat.size();
     std::size_t n_lits_idx = 2 * cnf.n_vars;
 
-    auto h_watch_offset = std::vector<std::size_t>(n_lits_idx + 1, 0);
+    auto h_watch_offset = std::vector<std::uint32_t>(n_lits_idx + 1, 0);
     {
         // count occurrences per Lit bucket
         for (auto d : cnf.literals_flat) {
@@ -229,40 +232,38 @@ int main(int argc, const char* argv[])
         }
     }
 
-    auto watch_offset = alloc.vec<std::size_t>(h_watch_offset);
+    auto watch_offset = alloc.vec<std::uint32_t>(h_watch_offset);
 
     std::size_t watch_data_cap = n_threads_total * total_lit_occ;
     std::size_t watch_size_cap = n_threads_total * n_lits_idx;
     std::size_t watched_pos_cap = n_threads_total * 2 * cnf.n_clauses;
-    std::size_t trail_cap = n_threads_total * cnf.n_vars;
-    std::size_t trail_lim_cap = n_threads_total * cnf.n_vars;
 
     auto watch_data = alloc.vec<Watcher>(watch_data_cap);
-    auto watch_size = alloc.vec<std::size_t>(watch_size_cap);
-    auto watched_pos = alloc.vec<std::size_t>(watched_pos_cap);
-    auto trail = alloc.vec<Lit>(trail_cap);
-    auto trail_lim = alloc.vec<std::size_t>(trail_lim_cap);
+    auto watch_size = alloc.vec<std::uint32_t>(watch_size_cap);
+    auto watched_pos = alloc.vec<std::uint32_t>(watched_pos_cap);
+    auto trail = alloc.vec<Lit>(arena_cap);
+    auto trail_lim = alloc.vec<std::uint32_t>(arena_cap);
 
     // --- CDCL arenas (per-var analysis metadata) ---
 
     auto reason = alloc.vec<int>(arena_cap);
     auto level = alloc.vec<int>(arena_cap);
-    auto seen = alloc.vec<std::uint8_t>(arena_cap, std::uint8_t{0});
+    auto seen = alloc.vec<std::uint8_t>(arena_cap, std::uint8_t{ 0 });
     auto to_clear = alloc.vec<Var>(arena_cap);
     auto learn_buf = alloc.vec<Lit>(arena_cap);
 
     // --- Learned-clause storage caps ---
 
-    std::size_t mlc = args.max_learned_clauses;
-    std::size_t avg_clause_len = cnf.n_clauses == 0 ? 3 : (total_lit_occ + cnf.n_clauses - 1) / cnf.n_clauses;
-    
-    std::size_t mll = args.max_learned_lits;
+    std::uint32_t mlc = args.max_learned_clauses;
+    std::uint32_t avg_clause_len = (total_lit_occ + cnf.n_clauses - 1) / cnf.n_clauses;
+
+    std::uint32_t mll = args.max_learned_lits;
     if (mll == 0) {
-        mll = mlc * std::max<std::size_t>(avg_clause_len, 2) * 3 / 2;
+        mll = mlc * std::max<std::uint32_t>(avg_clause_len, 2) * 3 / 2;
     }
 
-    if (cnf.n_clauses + mlc > static_cast<std::size_t>(INT_MAX)) {
-        std::fprintf(stderr, "n_clauses + max_learned_clauses overflows int (cap raises beyond INT_MAX)\n");
+    if (cnf.n_clauses + mlc > std::numeric_limits<decltype(mlc)>::max()) {
+        std::fprintf(stderr, "n_clauses + max_learned_clauses overflows\n");
         return 3;
     }
 
@@ -271,35 +272,34 @@ int main(int argc, const char* argv[])
     // because learned clauses preferentially involve high-activity (hence high-occurrence)
     // vars. Plus a small floor so cold buckets aren't starved.
     constexpr std::size_t LEARNED_PAD_FLOOR = 4;
-    auto h_learned_watch_offset = std::vector<std::size_t>(n_lits_idx + 1, 0);
-    
+    auto h_learned_watch_offset = std::vector<std::uint32_t>(n_lits_idx + 1, 0);
+
     {
-        std::size_t total_lit_occ_or_one = total_lit_occ == 0 ? 1 : total_lit_occ;
         for (std::size_t b = 0; b < n_lits_idx; ++b) {
             std::size_t occ = h_watch_offset[b + 1] - h_watch_offset[b];
-            std::size_t pad = (2 * mlc * occ + total_lit_occ_or_one - 1) / total_lit_occ_or_one + LEARNED_PAD_FLOOR;
+            std::size_t pad = (2 * mlc * occ + total_lit_occ - 1) / total_lit_occ + LEARNED_PAD_FLOOR;
             h_learned_watch_offset[b + 1] = h_learned_watch_offset[b] + pad;
         }
     }
-    
+
     std::size_t total_learned_watcher_per_thread = h_learned_watch_offset[n_lits_idx];
 
-    auto learned_watch_offset = alloc.vec<std::size_t>(h_learned_watch_offset);
+    auto learned_watch_offset = alloc.vec<std::uint32_t>(h_learned_watch_offset);
     auto learned_watch_data = alloc.vec<Watcher>(n_threads_total * total_learned_watcher_per_thread);
-    auto learned_watch_size = alloc.vec<std::size_t>(watch_size_cap, std::size_t{0});
+    auto learned_watch_size = alloc.vec<std::uint32_t>(watch_size_cap, std::size_t{ 0 });
 
     auto learned_lits = alloc.vec<Lit>(n_threads_total * mll);
-    auto learned_offsets = alloc.vec<std::size_t>(n_threads_total * (mlc + 1), std::size_t{0});
+    auto learned_offsets = alloc.vec<std::uint32_t>(n_threads_total * (mlc + 1), std::size_t{ 0 });
     auto learned_lbd = alloc.vec<std::uint16_t>(n_threads_total * mlc);
     auto learned_activity = alloc.vec<float>(n_threads_total * mlc, 0.0f);
 
     if (!args.quiet) {
-        std::printf("Arenas: ~%.2f MB device memory (lit_occ=%zu, threads=%zu, mlc=%zu, mll=%zu, learn_watchers/thread=%zu)\n",
-            alloc.getAllocatedBytes() / (1024.0 * 1024.0), 
-            total_lit_occ, 
-            n_threads_total, 
-            mlc, 
-            mll, 
+        std::printf("Arenas: ~%.2f MB device memory (lit_occ=%zu, threads=%zu, mlc=%u, mll=%u, learn_watchers/thread=%zu)\n",
+            alloc.getAllocatedBytes() / (1024.0 * 1024.0),
+            total_lit_occ,
+            n_threads_total,
+            mlc,
+            mll,
             total_learned_watcher_per_thread
         );
     }
@@ -309,46 +309,46 @@ int main(int argc, const char* argv[])
     auto result_status = thrust::device_vector<int>(1, VERDICT_UNDEF);
 
     ArenaCtx arena{
-        .assignment = RAW_PTR(assignment.data()),
-        .decision_lit = RAW_PTR(decision_lit.data()),
-        .phase = RAW_PTR(phase.data()),
-        .activity = RAW_PTR(activity.data()),
-        .trail = RAW_PTR(trail.data()),
-        .trail_lim = RAW_PTR(trail_lim.data()),
+        .assignment = raw_ptr(assignment),
+        .decision_lit = raw_ptr(decision_lit),
+        .phase = raw_ptr(phase),
+        .activity = raw_ptr(activity),
+        .trail = raw_ptr(trail),
+        .trail_lim = raw_ptr(trail_lim),
         .twl = {
-            .watch_data = RAW_PTR(watch_data.data()),
-            .watch_size = RAW_PTR(watch_size.data()),
-            .watched_pos = RAW_PTR(watched_pos.data()),
-            .learned_watch_data = RAW_PTR(learned_watch_data.data()),
-            .learned_watch_size = RAW_PTR(learned_watch_size.data()),
-            .watch_offset = RAW_PTR(watch_offset.data()),
-            .learned_watch_offset = RAW_PTR(learned_watch_offset.data()),
+            .watch_data = raw_ptr(watch_data),
+            .watch_size = raw_ptr(watch_size),
+            .watched_pos = raw_ptr(watched_pos),
+            .learned_watch_data = raw_ptr(learned_watch_data),
+            .learned_watch_size = raw_ptr(learned_watch_size),
+            .watch_offset = raw_ptr(watch_offset),
+            .learned_watch_offset = raw_ptr(learned_watch_offset),
         },
         .cdcl = {
-            .reason = RAW_PTR(reason.data()),
-            .level = RAW_PTR(level.data()),
-            .seen = RAW_PTR(seen.data()),
-            .to_clear = RAW_PTR(to_clear.data()),
-            .learn_buf = RAW_PTR(learn_buf.data()),
+            .reason = raw_ptr(reason),
+            .level = raw_ptr(level),
+            .seen = raw_ptr(seen),
+            .to_clear = raw_ptr(to_clear),
+            .learn_buf = raw_ptr(learn_buf),
             .mlc = mlc,
             .mll = mll,
-            .learned_lits = RAW_PTR(learned_lits.data()),
-            .learned_offsets = RAW_PTR(learned_offsets.data()),
-            .learned_lbd = RAW_PTR(learned_lbd.data()),
-            .learned_activity = RAW_PTR(learned_activity.data()),
+            .learned_lits = raw_ptr(learned_lits),
+            .learned_offsets = raw_ptr(learned_offsets),
+            .learned_lbd = raw_ptr(learned_lbd),
+            .learned_activity = raw_ptr(learned_activity),
         },
     };
 
     auto t0 = std::chrono::steady_clock::now();
 
-    portfolio_dpll<< <args.blocks, args.threads >> >(
+    portfolio_dpll << <args.blocks, args.threads >> > (
         flat.view(),
         static_cast<int>(n_threads_total),
         arena,
-        RAW_PTR(terminate_flag.data()),
-        RAW_PTR(winner_thread.data()),
-        RAW_PTR(result_status.data())
-    );
+        raw_ptr(terminate_flag),
+        raw_ptr(winner_thread),
+        raw_ptr(result_status)
+        );
 
     if (!cuda_check(cudaGetLastError(), "kernel launch")) {
         return 1;

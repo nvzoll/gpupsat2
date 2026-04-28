@@ -8,9 +8,9 @@ DEVICE bool DpllSolver::shouldStop(int* terminate_flag)
     return term_ref.load(cuda::memory_order_acquire) != 0;
 }
 
-DEVICE auto DpllSolver::pickUnassigned() const -> cuda::std::optional<Var>
+DEVICE auto DpllSolver::pickUnassigned() const -> cu::optional<Var>
 {
-    cuda::std::optional<Var> best;
+    cu::optional<Var> best;
     float best_act = -1.0f;
 
     for (Var v = 0; v < m_formula.n_vars; ++v) {
@@ -92,7 +92,7 @@ DEVICE auto DpllSolver::analyze(int conflict_idx) -> AnalyzeResult
     while (true) {
         m_twl.bumpClauseActivity(static_cast<std::size_t>(c));
 
-        cuda::std::span<const Lit> lits = m_twl.clauseLits(static_cast<std::size_t>(c));
+        cu::span<const Lit> lits = m_twl.clauseLits(static_cast<std::size_t>(c));
 
         for (Lit q : lits) {
             Var v = q.var();
@@ -174,7 +174,7 @@ DEVICE auto DpllSolver::analyze(int conflict_idx) -> AnalyzeResult
     m_twl.decayVarActivity();
 
     return AnalyzeResult{
-        .learned = cuda::std::span<const Lit>{ learn_buf.data(), out_size },
+        .learned = cu::span<const Lit>{ learn_buf.data(), out_size },
         .bj_level = bj_level,
     };
 }

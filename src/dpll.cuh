@@ -53,13 +53,13 @@ private:
 
     struct AnalyzeResult {
         // view into m_threadView.cdcl.learn_buf
-        cuda::std::span<const Lit> learned;
+        cu::span<const Lit> learned;
         int bj_level;
     };
 
     // Pick the highest-activity unassigned variable. Returns nullopt only when
     // every variable is assigned (⇒ formula is satisfied).
-    DEVICE auto pickUnassigned() const -> cuda::std::optional<Var>;
+    DEVICE auto pickUnassigned() const -> cu::optional<Var>;
 
     DEVICE void decide(Var var);
 

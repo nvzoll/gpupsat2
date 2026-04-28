@@ -26,7 +26,7 @@ public:
         , m_threadView{ v }
         , m_trailSize{ trail_size }
         , m_propHead{ prop_head }
-        , m_dl{ dl }
+        , m_decisionLevel{ dl }
         , m_learnedCount{ learned_count }
         , m_varInc{ var_inc }
         , m_needsFlush{ needs_flush }
@@ -39,7 +39,7 @@ public:
 
     // Walk the trail from m_propHead to m_trailSize, propagating each newly-true
     // literal. Returns the conflicting clause idx on conflict, nullopt on OK.
-    DEVICE auto propagate() -> cuda::std::optional<int>;
+    DEVICE auto propagate() -> cu::optional<int>;
 
     // Push a literal onto the trail and update assign[]. Used by the propagator (for
     // unit-propagated lits, where reason_idx is the propagating clause) AND by the
@@ -49,12 +49,12 @@ public:
         m_threadView.assign[v] = lit.polarity();
         m_threadView.trail[m_trailSize] = lit;
         m_threadView.cdcl.reason[v] = reason_idx;
-        m_threadView.cdcl.level[v] = static_cast<int>(m_dl);
+        m_threadView.cdcl.level[v] = static_cast<int>(m_decisionLevel);
         m_trailSize += 1;
     }
 
     // Lits of clause c. Dispatches to the formula or to the per-thread learned arena.
-    DEVICE INLINE auto clauseLits(std::size_t c) const -> cuda::std::span<const Lit> {
+    DEVICE INLINE auto clauseLits(std::size_t c) const -> cu::span<const Lit> {
         if (c < m_formula.n_clauses) {
             return m_formula.clauseLits(c);
         }
@@ -63,7 +63,7 @@ public:
         std::size_t begin = m_threadView.cdcl.learned_offsets[li];
         std::size_t end = m_threadView.cdcl.learned_offsets[li + 1];
 
-        return cuda::std::span<const Lit>{ m_threadView.cdcl.learned_lits.data() + begin, end - begin };
+        return cu::span<const Lit>{ m_threadView.cdcl.learned_lits.data() + begin, end - begin };
     }
 
     // Bump clause activity (only meaningful for learned clauses; no-op for original).
@@ -95,14 +95,14 @@ public:
 
     // True if appending `learned` (with size >= 2 watched at lits[0]/lits[1]) would
     // exceed any per-thread cap: clause count, lit count, or per-bucket watcher capacity.
-    DEVICE bool wouldOverflow(cuda::std::span<const Lit> learned) const;
+    DEVICE bool wouldOverflow(cu::span<const Lit> learned) const;
 
     // Append `learned` into the per-thread learned arena, install watchers (if size >= 2),
     // and push the asserting lit (learned[0]) onto the trail with reason = new clause idx.
     // Caller must have backjumped to the appropriate level and must have ordered:
     //   learned[0] = asserting lit (currently unassigned)
     //   learned[1] = highest-level falsified lit (the surviving second watch)
-    DEVICE void addLearnedClause(cuda::std::span<const Lit> learned);
+    DEVICE void addLearnedClause(cu::span<const Lit> learned);
 
     // Drop all learned clauses and learned watchers. Called by the search loop on
     // overflow (or by future restart hooks). Activity scores and m_varInc retained.
@@ -117,7 +117,7 @@ private:
 
     std::size_t& m_trailSize;
     std::size_t& m_propHead;
-    std::size_t& m_dl;
+    std::size_t& m_decisionLevel;
     std::size_t& m_learnedCount;
     float& m_varInc;
     bool& m_needsFlush;
@@ -154,8 +154,8 @@ private:
     // for the learned arena per propagation step.
     DEVICE auto walkBucket(
         Lit nL,
-        cuda::std::span<Watcher> data,
-        cuda::std::span<std::size_t> sizes,
-        cuda::std::span<const std::size_t> offsets
-    ) -> cuda::std::optional<int>;
+        cu::span<Watcher> data,
+        cu::span<std::uint32_t> sizes,
+        cu::span<const std::uint32_t> offsets
+    ) -> cu::optional<int>;
 };
