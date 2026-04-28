@@ -14,16 +14,12 @@ namespace cu = cuda::std;
 
 using Var = std::uint32_t;
 
-// Three-valued literal/assignment value. Stored in m_threadView.assign[var]
-// and returned by Lit::polarity() and TwlPropagator::valueOf().
 enum class LitVal : int8_t { U = -1, F = 0, T = 1 };
 
 // Boolean literal — Minisat-style 2*var + sign encoding:
 //   x = 2 * var_index + sign_bit
-//   sign_bit == 0 → positive literal (asserts the variable TRUE)
-//   sign_bit == 1 → negative literal (asserts the variable FALSE)
-//
-// This makes idx() (the watcher-bucket index) and operator~ (polarity flip) free.
+//   sign_bit == 0 → positive literal
+//   sign_bit == 1 → negative literal
 struct Lit {
     int x;
 

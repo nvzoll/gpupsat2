@@ -10,6 +10,8 @@
 #include <string_view>
 #include <vector>
 
+#include <cuda/std/span>
+
 #include <thrust/device_vector.h>
 #include <thrust/fill.h>
 
@@ -19,8 +21,19 @@
 
 namespace {
     template<typename T>
-    auto raw_ptr(thrust::device_vector<T>& v) -> T* {
-        return thrust::raw_pointer_cast(v.data());
+    auto raw_cptr(thrust::device_vector<T> const& v) -> const T* { return thrust::raw_pointer_cast(v.data()); }
+
+    template<typename T>
+    auto raw_ptr(thrust::device_vector<T> const& v) -> T* { return const_cast<T*>(raw_cptr(v)); }
+
+    template<typename T>
+    auto vec_span(thrust::device_vector<T> const& v) -> cu::span<T> {
+        return { raw_ptr(v), v.size() };
+    }
+
+    template<typename T>
+    auto vec_cspan(thrust::device_vector<T> const& v) -> cu::span<const T> {
+        return { raw_cptr(v), v.size() };
     }
 
     class DeviceVecFactory {
@@ -309,33 +322,33 @@ int main(int argc, const char* argv[])
     auto result_status = thrust::device_vector<int>(1, VERDICT_UNDEF);
 
     ArenaCtx arena{
-        .assignment = raw_ptr(assignment),
-        .decision_lit = raw_ptr(decision_lit),
-        .phase = raw_ptr(phase),
-        .activity = raw_ptr(activity),
-        .trail = raw_ptr(trail),
-        .trail_lim = raw_ptr(trail_lim),
+        .assignment = vec_span(assignment),
+        .decision_lit = vec_span(decision_lit),
+        .phase = vec_span(phase),
+        .activity = vec_span(activity),
+        .trail = vec_span(trail),
+        .trail_lim = vec_span(trail_lim),
         .twl = {
-            .watch_data = raw_ptr(watch_data),
-            .watch_size = raw_ptr(watch_size),
-            .watched_pos = raw_ptr(watched_pos),
-            .learned_watch_data = raw_ptr(learned_watch_data),
-            .learned_watch_size = raw_ptr(learned_watch_size),
-            .watch_offset = raw_ptr(watch_offset),
-            .learned_watch_offset = raw_ptr(learned_watch_offset),
+            .watch_data = vec_span(watch_data),
+            .watch_size = vec_span(watch_size),
+            .watched_pos = vec_span(watched_pos),
+            .learned_watch_data = vec_span(learned_watch_data),
+            .learned_watch_size = vec_span(learned_watch_size),
+            .watch_offset = vec_cspan(watch_offset),
+            .learned_watch_offset = vec_cspan(learned_watch_offset),
         },
         .cdcl = {
-            .reason = raw_ptr(reason),
-            .level = raw_ptr(level),
-            .seen = raw_ptr(seen),
-            .to_clear = raw_ptr(to_clear),
-            .learn_buf = raw_ptr(learn_buf),
+            .reason = vec_span(reason),
+            .level = vec_span(level),
+            .seen = vec_span(seen),
+            .to_clear = vec_span(to_clear),
+            .learn_buf = vec_span(learn_buf),
             .mlc = mlc,
             .mll = mll,
-            .learned_lits = raw_ptr(learned_lits),
-            .learned_offsets = raw_ptr(learned_offsets),
-            .learned_lbd = raw_ptr(learned_lbd),
-            .learned_activity = raw_ptr(learned_activity),
+            .learned_lits = vec_span(learned_lits),
+            .learned_offsets = vec_span(learned_offsets),
+            .learned_lbd = vec_span(learned_lbd),
+            .learned_activity = vec_span(learned_activity),
         },
     };
 
