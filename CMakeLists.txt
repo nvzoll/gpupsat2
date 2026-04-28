@@ -1,30 +1,29 @@
 CMAKE_MINIMUM_REQUIRED(VERSION 3.18)
 
-cmake_policy(SET CMP0146 NEW)
+cmake_policy(SET CMP0146 NEW) # Avoid deprecated FindCUDA module
 
-if(DEFINED CUDA_COMPUTE_CAPABILITY)
-    set(CMAKE_CUDA_ARCHITECTURES ${CUDA_COMPUTE_CAPABILITY})
-elseif(NOT DEFINED CMAKE_CUDA_ARCHITECTURES OR CMAKE_CUDA_ARCHITECTURES STREQUAL "")
-    set(CMAKE_CUDA_ARCHITECTURES 61 70 75 86 89)
-endif()
+SET(PROJECT_NAME "gpupsat2")
 
-PROJECT(thrusted LANGUAGES CXX CUDA)
+PROJECT(${PROJECT_NAME} LANGUAGES CXX CUDA)
 
 find_package(CUDAToolkit REQUIRED)
 
-if(NOT DEFINED CUDA_COMPUTE_CAPABILITY
-   AND CUDAToolkit_VERSION VERSION_GREATER_EQUAL 12.0
-   AND NOT "90" IN_LIST CMAKE_CUDA_ARCHITECTURES)
-    list(APPEND CMAKE_CUDA_ARCHITECTURES 90)
-endif()
-message(STATUS "CUDA architectures: ${CMAKE_CUDA_ARCHITECTURES}")
+IF (NOT DEFINED CUDA_COMPUTE_CAPABILITY)
+    SET(CUDA_COMPUTE_CAPABILITY "89")
+    MESSAGE(STATUS "CUDA compute capability not specified, using default: ${CUDA_COMPUTE_CAPABILITY}")
+    MESSAGE(STATUS "Use CMake flag -DCUDA_COMPUTE_CAPABILITY=XX to override.")
+ELSE()
+    MESSAGE(STATUS "Using specified CUDA compute capability: ${CUDA_COMPUTE_CAPABILITY}")
+ENDIF()
+
+set(CMAKE_CUDA_ARCHITECTURES ${CUDA_COMPUTE_CAPABILITY})
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CUDA_STANDARD 20)
 set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 
-add_executable(thrusted
+add_executable(${PROJECT_NAME}
     src/main.cu
     src/solver.cu
     src/twl.cu
@@ -32,10 +31,10 @@ add_executable(thrusted
     src/cnf.cpp
 )
 
-target_include_directories(thrusted PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
-target_link_libraries(thrusted PRIVATE CUDA::cudart_static CUDA::cuda_driver)
+target_link_libraries(${PROJECT_NAME} PRIVATE CUDA::cudart_static CUDA::cuda_driver)
 
-set_target_properties(thrusted PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+set_target_properties(${PROJECT_NAME} PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
 
-target_compile_options(thrusted PRIVATE $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CUDA>>:-G>)
+target_compile_options(${PROJECT_NAME} PRIVATE $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CUDA>>:-G>)
