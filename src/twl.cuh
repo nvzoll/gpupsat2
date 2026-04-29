@@ -53,13 +53,17 @@ public:
         m_trailSize += 1;
     }
 
+    DEVICE INLINE bool isLearnedClause(std::size_t c) const { return c >= m_formula.n_clauses; }
+    DEVICE INLINE std::size_t learnedSliceIndex(std::size_t c) const { return c - m_formula.n_clauses; }
+    DEVICE INLINE std::size_t learnedClauseIndex(std::size_t li) const { return m_formula.n_clauses + li; }
+
     // Lits of clause c. Dispatches to the formula or to the per-thread learned arena.
     DEVICE INLINE auto clauseLits(std::size_t c) const -> cu::span<const Lit> {
-        if (c < m_formula.n_clauses) {
+        if (!isLearnedClause(c)) {
             return m_formula.clauseLits(c);
         }
 
-        std::size_t li = c - m_formula.n_clauses;
+        std::size_t li = learnedSliceIndex(c);
         std::size_t begin = m_threadView.cdcl.learned_offsets[li];
         std::size_t end = m_threadView.cdcl.learned_offsets[li + 1];
 
@@ -68,9 +72,8 @@ public:
 
     // Bump clause activity (only meaningful for learned clauses; no-op for original).
     DEVICE INLINE void bumpClauseActivity(std::size_t c) {
-        if (c >= m_formula.n_clauses) {
-            std::size_t li = c - m_formula.n_clauses;
-            m_threadView.cdcl.learned_activity[li] += 1.0f;
+        if (isLearnedClause(c)) {
+            m_threadView.cdcl.learned_activity[learnedSliceIndex(c)] += 1.0f;
         }
     }
 
@@ -148,6 +151,60 @@ private:
         return m_threadView.twl.learned_watch_offset[b + 1] - m_threadView.twl.learned_watch_offset[b];
     }
 
+    DEVICE INLINE bool learnedDestBucketFull(std::size_t bucket) const {
+        return m_threadView.twl.learned_watch_size[bucket] >= learnedBucketCap(bucket);
+    }
+
+    DEVICE INLINE void resetOrigWatchSizes() {
+        for (auto& s : m_threadView.twl.watch_size) {
+            s = 0;
+        }
+    }
+
+    DEVICE INLINE void resetLearnedWatchSizes() {
+        for (auto& s : m_threadView.twl.learned_watch_size) {
+            s = 0;
+        }
+    }
+
+    DEVICE INLINE void permuteLearnedLits(std::size_t li, std::size_t a, std::size_t b) {
+        std::size_t off = m_threadView.cdcl.learned_offsets[li];
+        Lit* mut = m_threadView.cdcl.learned_lits.data() + off;
+        Lit tmp = mut[a];
+        mut[a] = mut[b];
+        mut[b] = tmp;
+    }
+
+    struct WatchedSlots {
+        std::size_t falsifiedSlot;
+        std::size_t falsifiedPos;
+        std::size_t keepPos;
+        Lit         keepLit;
+    };
+
+    DEVICE auto identifyWatchedSlots(std::size_t c, Lit nL, bool is_learned) const -> WatchedSlots;
+
+    DEVICE auto findReplacementLit(
+        cu::span<const Lit> lits,
+        std::size_t falsified_pos,
+        std::size_t keep_pos
+    ) const -> cu::optional<std::size_t>;
+
+    DEVICE void installMigratedWatcher(
+        int clause_idx,
+        Lit Lf,
+        std::size_t found_pos,
+        WatchedSlots const& slots
+    );
+
+    DEVICE auto resolveNoReplacement(Lit L_keep, int clause_idx) -> cu::optional<int>;
+
+    DEVICE bool tryInitUnitClause(std::size_t c, Lit L);
+    DEVICE void initBinaryOrLargerClause(std::size_t c, ClauseView lits);
+
+    DEVICE std::uint16_t computeLbd(cu::span<const Lit> learned) const;
+    DEVICE void appendLearnedLits(std::size_t li, cu::span<const Lit> learned);
+
     // Walk one watcher arena's bucket for the falsified lit `nL` (= ~propagated_lit).
     // Returns the conflicting clause idx if a conflict is detected within this bucket;
     // otherwise nullopt. The caller invokes this once for the original arena and once
@@ -158,4 +215,20 @@ private:
         cu::span<std::uint32_t> sizes,
         cu::span<const std::uint32_t> offsets
     ) -> cu::optional<int>;
+
+    DEVICE INLINE auto walkOriginalArena(Lit nL) -> cu::optional<int> {
+        return walkBucket(
+            nL,
+            m_threadView.twl.watch_data,
+            m_threadView.twl.watch_size,
+            m_threadView.twl.watch_offset);
+    }
+
+    DEVICE INLINE auto walkLearnedArena(Lit nL) -> cu::optional<int> {
+        return walkBucket(
+            nL,
+            m_threadView.twl.learned_watch_data,
+            m_threadView.twl.learned_watch_size,
+            m_threadView.twl.learned_watch_offset);
+    }
 };

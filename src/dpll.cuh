@@ -5,7 +5,7 @@
 
 #include <thrust/random.h>
 
-#include "twl.cuh" 
+#include "twl.cuh"
 
 // CDCL search loop driving the TWL propagator. Conflict-driven 1-UIP analysis,
 // non-chronological backjumping, learned-clause storage, VSIDS variable ordering
@@ -52,36 +52,31 @@ private:
     TwlPropagator m_twl;
 
     struct AnalyzeResult {
-        // view into m_threadView.cdcl.learn_buf
         cu::span<const Lit> learned;
         int bj_level;
     };
 
-    // Pick the highest-activity unassigned variable. Returns nullopt only when
-    // every variable is assigned (⇒ formula is satisfied).
     DEVICE auto pickUnassigned() const -> cu::optional<Var>;
-
     DEVICE void decide(Var var);
-
-    // Pop the trail back to `target`, unassigning every popped var.
     DEVICE void rewindTrailTo(std::size_t target);
-
-    // 1-UIP conflict analysis. Resolves through reasons starting from the conflict
-    // clause until exactly one lit at the current decision level remains. Bumps
-    // every var seen during resolution. Writes the learned clause into
-    // m_threadView.cdcl.learn_buf (slot 0 = asserting lit, slot 1 = highest-level
-    // falsified lit) and returns a span over the populated prefix plus the
-    // backjump level.
     DEVICE AnalyzeResult analyze(int conflict_idx);
-
-    // Rewind trail and decision stack to `level`. Sets m_decisionLevel = level,
-    // m_propHead = m_trailSize (the post-rewind size), so the next pushAssign
-    // (typically the asserting lit from a learned clause) will be re-propagated.
     DEVICE void backjumpTo(int level);
-
-    // Drop all learned clauses + watchers, rewind to level 0, retain activity.
-    // Triggered when the per-thread learned-cap can't admit a new clause.
     DEVICE void restartAndFlush();
+
+    DEVICE void mergeReasonLit(
+        Lit q,
+        Var resolved_var,
+        int& unresolved_at_level,
+        std::size_t& out_size,
+        std::size_t& n_to_clear
+    );
+
+    DEVICE Var nextSeenAtCurrentLevel(std::size_t& trail_idx) const;
+    DEVICE int promoteHighestLevelToSlotOne(cu::span<Lit> learn_buf, std::size_t out_size) const;
+    DEVICE void clearSeenWatermark(cu::span<const Var> to_clear, std::size_t n);
+
+    DEVICE bool consumeFlushSignalAndRestart();
+    DEVICE bool tryLearnAndBackjump(cu::span<const Lit> learned, int bj_level);
 
     DEVICE static bool shouldStop(int* terminate_flag);
 };
