@@ -14,7 +14,7 @@ DEVICE auto DpllSolver::pickUnassigned() const -> cu::optional<Var>
     float best_act = -1.0f;
 
     for (Var v = 0; v < m_formula.n_vars; ++v) {
-        if (m_threadView.assign[v] != LitVal::U) {
+        if (m_threadView.assignment[v] != LitVal::U) {
             continue;
         }
 
@@ -47,7 +47,7 @@ DEVICE void DpllSolver::rewindTrailTo(std::size_t target)
         m_trailSize -= 1;
         Lit L = m_threadView.trail[m_trailSize];
         m_threadView.phase[L.var()] = L.polarity(); // save before unassign
-        m_threadView.assign[L.var()] = LitVal::U;
+        m_threadView.assignment[L.var()] = LitVal::U;
     }
 }
 

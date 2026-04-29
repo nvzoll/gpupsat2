@@ -18,7 +18,7 @@ public:
         , m_tid{ tid }
         , m_twl{ f, v, m_trailSize, m_propHead, m_decisionLevel, m_learnedCount, m_varInc, m_needsFlush }
     {
-        for (auto& s : m_threadView.assign) {
+        for (auto& s : m_threadView.assignment) {
             s = LitVal::U;
         }
 

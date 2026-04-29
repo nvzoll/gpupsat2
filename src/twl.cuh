@@ -46,7 +46,7 @@ public:
     // search engine (for decision lits, where reason_idx == REASON_DECISION).
     DEVICE INLINE void pushAssign(Lit lit, int reason_idx) {
         Var v = lit.var();
-        m_threadView.assign[v] = lit.polarity();
+        m_threadView.assignment[v] = lit.polarity();
         m_threadView.trail[m_trailSize] = lit;
         m_threadView.cdcl.reason[v] = reason_idx;
         m_threadView.cdcl.level[v] = static_cast<int>(m_decisionLevel);
@@ -123,7 +123,7 @@ private:
     bool& m_needsFlush;
 
     DEVICE INLINE LitVal valueOf(Lit lit) const {
-        LitVal cur = m_threadView.assign[lit.var()];
+        LitVal cur = m_threadView.assignment[lit.var()];
         if (cur == LitVal::U) {
             return LitVal::U;
         }

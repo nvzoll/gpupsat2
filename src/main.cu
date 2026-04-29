@@ -20,20 +20,19 @@
 #include "solver.cuh"
 
 namespace {
-    template<typename T>
-    auto raw_cptr(thrust::device_vector<T> const& v) -> const T* { return thrust::raw_pointer_cast(v.data()); }
-
-    template<typename T>
-    auto raw_ptr(thrust::device_vector<T> const& v) -> T* { return const_cast<T*>(raw_cptr(v)); }
-
-    template<typename T>
-    auto vec_span(thrust::device_vector<T> const& v) -> cu::span<T> {
-        return { raw_ptr(v), v.size() };
+    template <typename T>
+    auto raw_ptr(thrust::device_vector<T>& v) -> T* {
+        return thrust::raw_pointer_cast(v.data());
     }
 
-    template<typename T>
+    template <typename T>
+    auto vec_span(thrust::device_vector<T>& v) -> cu::span<T> {
+        return { thrust::raw_pointer_cast(v.data()), v.size() };
+    }
+
+    template <typename T>
     auto vec_cspan(thrust::device_vector<T> const& v) -> cu::span<const T> {
-        return { raw_cptr(v), v.size() };
+        return { thrust::raw_pointer_cast(v.data()), v.size() };
     }
 
     class DeviceVecFactory {
