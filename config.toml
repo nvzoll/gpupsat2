@@ -1,0 +1,21 @@
+[restart]
+initial_budget = 100
+growth_factor  = 1.5
+
+[twl]
+vsids_mult         = 1e-30
+vsids_threshold    = 1e30
+vsids_decay        = 0.95
+glue_lbd_threshold = 2
+
+[cdcl]
+max_learned_clauses = 65536
+max_learned_lits    = 0
+mll_auto_ratio_num  = 3
+mll_auto_ratio_den  = 2
+mll_auto_min_avg    = 2
+learned_pad_floor   = 4
+
+[rng]
+activity_init_min = 0.0
+activity_init_max = 1e-6

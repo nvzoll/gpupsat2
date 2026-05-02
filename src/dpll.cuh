@@ -7,9 +7,6 @@
 
 #include "twl.cuh"
 
-constexpr const std::size_t RESTART_INITIAL_BUDGET = 100;
-constexpr const float RESTART_GROWTH_FACTOR = 1.5f;
-
 // CDCL search loop driving the TWL propagator. Conflict-driven 1-UIP analysis,
 // non-chronological backjumping, learned-clause storage, VSIDS variable ordering
 // with phase saving. Geometric soft restarts; per-thread learned-cap overflow
@@ -31,7 +28,10 @@ public:
         }
 
         auto rng = thrust::default_random_engine(static_cast<uint32_t>(m_tid) ^ 0x9E3779B9u);
-        auto dist = thrust::uniform_real_distribution<float>(0.0f, 1e-6f);
+        auto dist = thrust::uniform_real_distribution<float>(
+            m_threadView.cfg.rng.activityInitMin,
+            m_threadView.cfg.rng.activityInitMax
+        );
         for (auto& a : m_threadView.activity) {
             a = dist(rng);
         }
@@ -51,7 +51,7 @@ private:
     std::size_t m_learnedCount = 0;
 
     std::size_t m_conflictsSinceRestart = 0;
-    std::size_t m_restartConflictBudget = RESTART_INITIAL_BUDGET;
+    std::size_t m_restartConflictBudget = m_threadView.cfg.restart.initialBudget;
 
     float m_varInc = 1.0f;
     bool m_needsFlush = false;

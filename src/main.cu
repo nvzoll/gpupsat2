@@ -16,6 +16,7 @@
 #include <thrust/fill.h>
 
 #include "cnf.h"
+#include "config.cuh"
 #include "formula.cuh"
 #include "solver.cuh"
 
@@ -63,12 +64,11 @@ namespace {
 
     struct Args {
         std::string_view input{};
+        std::string configPath{};
+        bool configPathExplicit = false;
 
         std::size_t blocks = 1;
         std::size_t threads = 32;
-
-        std::size_t max_learned_clauses = 65536;
-        std::size_t max_learned_lits = 0;
 
         bool quiet = false;
 
@@ -98,20 +98,17 @@ namespace {
                 else if (a == "-q" || a == "--quiet") {
                     quiet = true;
                 }
-                else if (a == "--max-learned-clauses") {
-                    max_learned_clauses = std::atoi(key_val(a).data());
-                }
-                else if (a == "--max-learned-lits") {
-                    max_learned_lits = std::atoi(key_val(a).data());
+                else if (a == "-c" || a == "--config") {
+                    configPath = std::string{ key_val(a) };
+                    configPathExplicit = true;
                 }
                 else if (a == "-h" || a == "--help") {
                     std::printf("thrusted: portfolio CDCL on GPU\n"
                         "  -i, --input <file>           DIMACS CNF file (required)\n"
                         "  -b, --blocks N               grid blocks (default 1)\n"
                         "  -t, --threads N              threads per block (default 32)\n"
-                        "  -q, --quiet                  suppress info output\n"
-                        "      --max-learned-clauses N  per-thread learned-clause cap (auto)\n"
-                        "      --max-learned-lits N     per-thread learned-literal cap (auto)\n");
+                        "  -c, --config <file>          TOML config (default: ./config.toml)\n"
+                        "  -q, --quiet                  suppress info output\n");
                     std::exit(0);
                 }
                 else {
@@ -128,6 +125,10 @@ namespace {
             if (blocks < 1 || threads < 1) {
                 std::fprintf(stderr, "blocks and threads must be >= 1\n");
                 std::exit(2);
+            }
+
+            if (configPath.empty()) {
+                configPath = "config.toml";
             }
         };
     };
@@ -178,6 +179,12 @@ namespace {
 int main(int argc, const char* argv[])
 {
     Args args({ argv, argv + static_cast<std::ptrdiff_t>(argc) });
+
+    SolverConfig cfg = loadSolverConfig(
+        args.configPath.c_str(),
+        ConfigLoadOptions{ .quiet = args.quiet, .requirePresent = args.configPathExplicit }
+    );
+
     ParsedCnf cnf(args.input);
 
     if (!args.quiet) {
@@ -266,16 +273,18 @@ int main(int argc, const char* argv[])
 
     // --- Learned-clause storage caps ---
 
-    std::uint32_t mlc = args.max_learned_clauses;
+    std::uint32_t mlc = cfg.cdcl.maxLearnedClauses;
     std::uint32_t avg_clause_len = (total_lit_occ + cnf.n_clauses - 1) / cnf.n_clauses;
 
-    std::uint32_t mll = args.max_learned_lits;
+    std::uint32_t mll = cfg.cdcl.maxLearnedLits;
     if (mll == 0) {
-        mll = mlc * std::max<std::uint32_t>(avg_clause_len, 2) * 3 / 2;
+        mll = mlc
+            * std::max<std::uint32_t>(avg_clause_len, cfg.cdcl.mllAutoMinAvg)
+            * cfg.cdcl.mllAutoRatioNum / cfg.cdcl.mllAutoRatioDen;
     }
 
     if (cnf.n_clauses + mlc > std::numeric_limits<decltype(mlc)>::max()) {
-        std::fprintf(stderr, "n_clauses + max_learned_clauses overflows\n");
+        std::fprintf(stderr, "n_clauses + cdcl.max_learned_clauses overflows\n");
         return 3;
     }
 
@@ -283,13 +292,13 @@ int main(int argc, const char* argv[])
     // Per-bucket capacity is occurrence-weighted: high-occurrence lits get more headroom
     // because learned clauses preferentially involve high-activity (hence high-occurrence)
     // vars. Plus a small floor so cold buckets aren't starved.
-    constexpr std::size_t LEARNED_PAD_FLOOR = 4;
     auto h_learned_watch_offset = std::vector<std::uint32_t>(n_lits_idx + 1, 0);
 
     {
+        std::size_t pad_floor = cfg.cdcl.learnedPadFloor;
         for (std::size_t b = 0; b < n_lits_idx; ++b) {
             std::size_t occ = h_watch_offset[b + 1] - h_watch_offset[b];
-            std::size_t pad = (2 * mlc * occ + total_lit_occ - 1) / total_lit_occ + LEARNED_PAD_FLOOR;
+            std::size_t pad = (2 * mlc * occ + total_lit_occ - 1) / total_lit_occ + pad_floor;
             h_learned_watch_offset[b + 1] = h_learned_watch_offset[b] + pad;
         }
     }
@@ -349,6 +358,7 @@ int main(int argc, const char* argv[])
             .learned_lbd = vec_span(learned_lbd),
             .learned_activity = vec_span(learned_activity),
         },
+        .cfg = cfg,
     };
 
     auto t0 = std::chrono::steady_clock::now();

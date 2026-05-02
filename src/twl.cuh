@@ -5,11 +5,6 @@
 
 #include "solver.cuh"
 
-constexpr const float VSIDS_MULT = 1e-30f;
-constexpr const float VSIDS_THRESHOLD = 1e30f;
-
-constexpr const std::uint16_t GLUE_LBD_THRESHOLD = 2;
-
 // Two-watched-literals propagator. Owns the watcher arenas; shares assign and trail
 // (and the trail_size / prop_head / dl ints) with the surrounding solver via references.
 class TwlPropagator {
@@ -82,21 +77,20 @@ public:
     DEVICE INLINE void bumpVar(Var v) {
         float a = m_threadView.activity[v] + m_varInc;
 
-        if (a > VSIDS_THRESHOLD) {
+        if (a > m_threadView.cfg.twl.vsidsThreshold) {
+            float mult = m_threadView.cfg.twl.vsidsMult;
             for (auto& x : m_threadView.activity) {
-                x *= VSIDS_MULT;
+                x *= mult;
             }
 
-            a *= VSIDS_MULT;
-            m_varInc *= VSIDS_MULT;
+            a *= mult;
+            m_varInc *= mult;
         }
 
         m_threadView.activity[v] = a;
     }
 
-    // Decay step — call once per conflict after analysis bumps every var seen during
-    // resolution. Equivalent to scaling all activity scores by 0.95 each conflict.
-    DEVICE INLINE void decayVarActivity() { m_varInc *= 1.0f / 0.95f; }
+    DEVICE INLINE void decayVarActivity() { m_varInc *= 1.0f / m_threadView.cfg.twl.vsidsDecay; }
 
     // True if appending `learned` (with size >= 2 watched at lits[0]/lits[1]) would
     // exceed any per-thread cap: clause count, lit count, or per-bucket watcher capacity.

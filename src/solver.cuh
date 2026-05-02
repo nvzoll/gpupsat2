@@ -7,6 +7,7 @@
 #include <cuda/std/span>
 #include <thrust/device_vector.h>
 
+#include "config.cuh"
 #include "formula.cuh"
 #include "lit.cuh"
 
@@ -63,6 +64,8 @@ struct ArenaCtx {
         cu::span<std::uint16_t> learned_lbd;
         cu::span<float> learned_activity;
     } cdcl;
+
+    SolverConfig cfg;
 };
 
 struct ThreadView : ArenaCtx {
@@ -118,6 +121,8 @@ struct ThreadView : ArenaCtx {
         cdcl.learned_offsets = slice(a.cdcl.learned_offsets, t, mlc + 1);
         cdcl.learned_lbd = slice(a.cdcl.learned_lbd, t, mlc);
         cdcl.learned_activity = slice(a.cdcl.learned_activity, t, mlc);
+
+        cfg = a.cfg;
     }
 };
 

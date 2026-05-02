@@ -78,7 +78,7 @@ DEVICE bool DpllSolver::shouldRestart()
     }
     m_conflictsSinceRestart = 0;
     m_restartConflictBudget = static_cast<std::size_t>(
-        static_cast<float>(m_restartConflictBudget) * RESTART_GROWTH_FACTOR
+        static_cast<float>(m_restartConflictBudget) * m_threadView.cfg.restart.growthFactor
     );
     return true;
 }

@@ -8,6 +8,13 @@ PROJECT(${PROJECT_NAME} LANGUAGES CXX CUDA)
 
 find_package(CUDAToolkit REQUIRED)
 
+include(FetchContent)
+FetchContent_Declare(tomlplusplus
+    GIT_REPOSITORY https://github.com/marzer/tomlplusplus.git
+    GIT_TAG v3.4.0
+)
+FetchContent_MakeAvailable(tomlplusplus)
+
 IF (NOT DEFINED CUDA_COMPUTE_CAPABILITY)
     SET(CUDA_COMPUTE_CAPABILITY "89")
     MESSAGE(STATUS "CUDA compute capability not specified, using default: ${CUDA_COMPUTE_CAPABILITY}")
@@ -29,12 +36,19 @@ add_executable(${PROJECT_NAME}
     src/twl.cu
     src/dpll.cu
     src/cnf.cpp
+    src/config.cpp
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
-target_link_libraries(${PROJECT_NAME} PRIVATE CUDA::cudart_static CUDA::cuda_driver)
+target_link_libraries(${PROJECT_NAME} PRIVATE CUDA::cudart_static CUDA::cuda_driver tomlplusplus::tomlplusplus)
 
 set_target_properties(${PROJECT_NAME} PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
 
 target_compile_options(${PROJECT_NAME} PRIVATE $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CUDA>>:-G>)
+
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/config.toml
+        $<TARGET_FILE_DIR:${PROJECT_NAME}>/config.toml
+)

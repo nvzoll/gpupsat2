@@ -297,7 +297,7 @@ DEVICE void TwlPropagator::evictNonGlue()
     std::size_t lit_write = 0;
 
     for (std::size_t read = 0; read < m_learnedCount; ++read) {
-        if (m_threadView.cdcl.learned_lbd[read] > GLUE_LBD_THRESHOLD) {
+        if (m_threadView.cdcl.learned_lbd[read] > m_threadView.cfg.twl.glueLbdThreshold) {
             continue;
         }
 
