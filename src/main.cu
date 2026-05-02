@@ -72,6 +72,8 @@ namespace {
 
         std::size_t blocks = 1;
         std::size_t threads = 32;
+        bool blocksExplicit = false;
+        bool threadsExplicit = false;
 
         Mode mode = Mode::Portfolio;
         std::size_t cubeVars = 0;
@@ -98,9 +100,11 @@ namespace {
                 }
                 else if (a == "-b" || a == "--blocks") {
                     blocks = std::atoi(key_val(a).data());
+                    blocksExplicit = true;
                 }
                 else if (a == "-t" || a == "--threads") {
                     threads = std::atoi(key_val(a).data());
+                    threadsExplicit = true;
                 }
                 else if (a == "-q" || a == "--quiet") {
                     quiet = true;
@@ -129,10 +133,10 @@ namespace {
                 else if (a == "-h" || a == "--help") {
                     std::printf("thrusted: CDCL on GPU\n"
                         "  -i, --input <file>           DIMACS CNF file (required)\n"
-                        "  -b, --blocks N               grid blocks (default 1)\n"
-                        "  -t, --threads N              threads per block (default 32)\n"
+                        "  -b, --blocks N               grid blocks (default 1; ignored in --mode partition)\n"
+                        "  -t, --threads N              threads per block (default 32; ignored in --mode partition)\n"
                         "  -m, --mode portfolio|partition  dispatch mode (default portfolio)\n"
-                        "      --cube-vars K            partition mode: number of cube vars; requires blocks*threads == 2^K\n"
+                        "      --cube-vars K            partition mode: cube vars (1..30); grid is auto-derived to give 2^K threads total\n"
                         "  -c, --config <file>          TOML config (default: ./config.toml)\n"
                         "  -q, --quiet                  suppress info output\n");
                     std::exit(0);
@@ -162,14 +166,17 @@ namespace {
                     std::fprintf(stderr, "--cube-vars must be in [1, 30] (got %zu)\n", cubeVars);
                     std::exit(2);
                 }
-                std::size_t expected_threads = std::size_t{ 1 } << cubeVars;
-                if (blocks * threads != expected_threads) {
-                    std::fprintf(stderr,
-                        "partition mode requires blocks*threads == 2^cube_vars: "
-                        "got blocks*threads=%zu, 2^%zu=%zu\n",
-                        blocks * threads, cubeVars, expected_threads);
-                    std::exit(2);
+
+                if ((blocksExplicit || threadsExplicit) && !quiet) {
+                    std::fprintf(stderr, "warning: -b/-t are ignored in --mode partition; grid is derived from --cube-vars\n");
                 }
+
+                // Auto-derive: cap threads/block at 256, expand blocks for k > 8.
+                // Smaller k values keep everything in a single block. b*t == 2^k by
+                // construction since both factors are powers of two.
+                std::size_t total = std::size_t{ 1 } << cubeVars;
+                threads = std::min<std::size_t>(total, 256);
+                blocks = total / threads;
             }
             else if (cubeVarsExplicit) {
                 std::fprintf(stderr, "warning: --cube-vars ignored outside --mode partition\n");
