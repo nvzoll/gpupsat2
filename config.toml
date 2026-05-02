@@ -15,6 +15,10 @@ mll_auto_ratio_num  = 3
 mll_auto_ratio_den  = 2
 mll_auto_min_avg    = 2
 learned_pad_floor   = 4
+# Per-thread conflict cap; 0 = unlimited. Set non-zero as an escape hatch
+# on instances that don't terminate; threads that hit the cap return UNDEF
+# and the stats block records what they were doing.
+max_conflicts       = 0
 
 [rng]
 activity_init_min = 0.0

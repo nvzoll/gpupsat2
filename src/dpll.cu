@@ -297,6 +297,11 @@ DEVICE int DpllSolver::mainLoop(int* terminate_flag)
             m_conflictsSinceRestart += 1;
             m_threadView.stats.conflicts[0] += 1;
 
+            std::uint64_t cap = m_threadView.cfg.cdcl.maxConflicts;
+            if (cap != 0 && m_threadView.stats.conflicts[0] >= cap) {
+                return VERDICT_UNDEF;
+            }
+
             if (!tryLearnAndBackjump(learned, bj)) {
                 break;
             }

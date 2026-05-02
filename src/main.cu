@@ -637,6 +637,11 @@ int main(int argc, const char* argv[])
         return verified ? 0 : 4;
     }
 
-    std::fprintf(stderr, "UNDEF — no thread terminated (this should not happen for plain DPLL)\n");
+    if (cfg.cdcl.maxConflicts != 0) {
+        std::printf("INDETERMINATE\n");
+        return 0;
+    }
+
+    std::fprintf(stderr, "UNDEF — no thread terminated and no conflict budget was set\n");
     return 5;
 }

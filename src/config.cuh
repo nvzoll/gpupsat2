@@ -22,6 +22,11 @@ struct SolverConfig {
         std::uint32_t mllAutoRatioDen = 2;
         std::uint32_t mllAutoMinAvg = 2;
         std::uint32_t learnedPadFloor = 4;
+        // Per-thread conflict cap. 0 = unlimited (default). When non-zero,
+        // mainLoop returns VERDICT_UNDEF once the thread's conflict count hits
+        // the cap. Useful as an escape hatch on instances that don't terminate
+        // (e.g. provably exponential ones), so stats can be captured.
+        std::uint64_t maxConflicts = 0;
     } cdcl;
 
     struct Rng {

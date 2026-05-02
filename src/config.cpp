@@ -89,6 +89,7 @@ SolverConfig loadSolverConfig(const char* path, ConfigLoadOptions const& opts)
     readScalar(tbl, "cdcl", "mll_auto_ratio_den", cfg.cdcl.mllAutoRatioDen, opts);
     readScalar(tbl, "cdcl", "mll_auto_min_avg", cfg.cdcl.mllAutoMinAvg, opts);
     readScalar(tbl, "cdcl", "learned_pad_floor", cfg.cdcl.learnedPadFloor, opts);
+    readScalar(tbl, "cdcl", "max_conflicts", cfg.cdcl.maxConflicts, opts);
 
     readScalar(tbl, "rng", "activity_init_min", cfg.rng.activityInitMin, opts);
     readScalar(tbl, "rng", "activity_init_max", cfg.rng.activityInitMax, opts);
