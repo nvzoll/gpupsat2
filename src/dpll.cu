@@ -2,6 +2,8 @@
 
 #include <cuda/atomic>
 
+#include "stats.cuh"
+
 DEVICE bool DpllSolver::shouldStop(int* terminate_flag)
 {
     auto term_ref = cuda::atomic_ref<int, cuda::thread_scope_device>{ *terminate_flag };
@@ -39,6 +41,7 @@ DEVICE void DpllSolver::decide(Var var)
     m_decisionLevel += 1;
 
     m_twl.pushAssign(dec, REASON_DECISION);
+    m_threadView.stats.decisions[0] += 1;
 }
 
 DEVICE void DpllSolver::rewindTrailTo(std::size_t target)
@@ -63,6 +66,7 @@ DEVICE void DpllSolver::restart()
     rewindTrailTo(m_threadView.trail_lim[0]);
     m_decisionLevel = 0;
     m_propHead = m_trailSize;
+    m_threadView.stats.restarts[0] += 1;
 }
 
 DEVICE void DpllSolver::restartAndFlush()
@@ -170,6 +174,7 @@ DEVICE void DpllSolver::clearSeenWatermark(cu::span<const Var> to_clear, std::si
 
 DEVICE auto DpllSolver::analyze(int conflict_idx) -> AnalyzeResult
 {
+    StatTimer t{ m_threadView.stats.cycles_analyze.data() };
     auto learn_buf = m_threadView.cdcl.learn_buf;
 
     std::size_t out_size = 1;
@@ -228,6 +233,7 @@ DEVICE bool DpllSolver::consumeFlushSignalAndRestart()
 DEVICE bool DpllSolver::tryLearnAndBackjump(cu::span<const Lit> learned, int bj_level)
 {
     if (m_twl.wouldOverflow(learned)) {
+        m_threadView.stats.learn_overflow_rejections[0] += 1;
         restart();
         m_twl.evictNonGlue();
         if (m_twl.wouldOverflow(learned)) {
@@ -289,6 +295,7 @@ DEVICE int DpllSolver::mainLoop(int* terminate_flag)
 
             auto [learned, bj] = analyze(conflict_idx.value());
             m_conflictsSinceRestart += 1;
+            m_threadView.stats.conflicts[0] += 1;
 
             if (!tryLearnAndBackjump(learned, bj)) {
                 break;

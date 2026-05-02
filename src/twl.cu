@@ -1,5 +1,7 @@
 #include "twl.cuh"
 
+#include "stats.cuh"
+
 DEVICE bool TwlPropagator::tryInitUnitClause(std::size_t c, Lit L)
 {
     m_threadView.twl.watched_pos[2 * c + 0] = 0;
@@ -197,6 +199,7 @@ DEVICE auto TwlPropagator::walkBucket(
 
 DEVICE auto TwlPropagator::propagate() -> cu::optional<int>
 {
+    StatTimer t{ m_threadView.stats.cycles_propagate.data() };
     while (m_propHead < m_trailSize) {
         Lit L = m_threadView.trail[m_propHead];
         m_propHead += 1;
@@ -280,6 +283,7 @@ DEVICE void TwlPropagator::addLearnedClause(cu::span<const Lit> learned)
     appendLearnedLits(li, learned);
     m_threadView.cdcl.learned_activity[li] = 0.0f;
     m_learnedCount += 1;
+    m_threadView.stats.learned_added[0] += 1;
 
     if (learned.size() >= 2) {
         watchAppendLearned(learned[0].idx(), c, learned[1]);
@@ -293,6 +297,7 @@ DEVICE void TwlPropagator::addLearnedClause(cu::span<const Lit> learned)
 
 DEVICE void TwlPropagator::evictNonGlue()
 {
+    m_threadView.stats.learned_evictions[0] += 1;
     std::size_t write = 0;
     std::size_t lit_write = 0;
 
@@ -338,6 +343,7 @@ DEVICE void TwlPropagator::evictNonGlue()
 
 DEVICE void TwlPropagator::flushLearned()
 {
+    m_threadView.stats.learned_flushes[0] += 1;
     m_learnedCount = 0;
     resetLearnedWatchSizes();
     m_threadView.cdcl.learned_offsets[0] = 0;

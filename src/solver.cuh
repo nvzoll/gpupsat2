@@ -66,6 +66,23 @@ struct ArenaCtx {
         cu::span<float> learned_activity;
     } cdcl;
 
+    // Per-thread runtime counters and phase timers. Each span has length
+    // n_threads_total; ThreadView slices to a length-1 span per thread.
+    // Single-writer (thread-local), no atomics needed.
+    struct Stats {
+        cu::span<std::uint64_t> decisions;
+        cu::span<std::uint64_t> conflicts;
+        cu::span<std::uint64_t> propagations;
+        cu::span<std::uint64_t> restarts;
+        cu::span<std::uint64_t> learned_added;
+        cu::span<std::uint64_t> learn_overflow_rejections;
+        cu::span<std::uint64_t> learned_evictions;
+        cu::span<std::uint64_t> learned_flushes;
+        cu::span<std::uint64_t> cycles_propagate;
+        cu::span<std::uint64_t> cycles_analyze;
+        cu::span<int> exit_reason; // VERDICT_SAT / VERDICT_UNSAT / VERDICT_UNDEF
+    } stats;
+
     SolverConfig cfg;
 };
 
@@ -122,6 +139,18 @@ struct ThreadView : ArenaCtx {
         cdcl.learned_offsets = slice(a.cdcl.learned_offsets, t, mlc + 1);
         cdcl.learned_lbd = slice(a.cdcl.learned_lbd, t, mlc);
         cdcl.learned_activity = slice(a.cdcl.learned_activity, t, mlc);
+
+        stats.decisions = slice(a.stats.decisions, t, 1);
+        stats.conflicts = slice(a.stats.conflicts, t, 1);
+        stats.propagations = slice(a.stats.propagations, t, 1);
+        stats.restarts = slice(a.stats.restarts, t, 1);
+        stats.learned_added = slice(a.stats.learned_added, t, 1);
+        stats.learn_overflow_rejections = slice(a.stats.learn_overflow_rejections, t, 1);
+        stats.learned_evictions = slice(a.stats.learned_evictions, t, 1);
+        stats.learned_flushes = slice(a.stats.learned_flushes, t, 1);
+        stats.cycles_propagate = slice(a.stats.cycles_propagate, t, 1);
+        stats.cycles_analyze = slice(a.stats.cycles_analyze, t, 1);
+        stats.exit_reason = slice(a.stats.exit_reason, t, 1);
 
         cfg = a.cfg;
     }

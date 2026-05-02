@@ -48,6 +48,9 @@ public:
         m_threadView.cdcl.reason[v] = reason_idx;
         m_threadView.cdcl.level[v] = static_cast<int>(m_decisionLevel);
         m_trailSize += 1;
+        if (reason_idx >= 0) {
+            m_threadView.stats.propagations[0] += 1;
+        }
     }
 
     DEVICE INLINE bool isLearnedClause(std::size_t c) const { return c >= m_formula.n_clauses; }

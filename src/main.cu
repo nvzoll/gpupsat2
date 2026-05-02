@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <numeric>
 #include <random>
 #include <string>
@@ -188,6 +189,87 @@ namespace {
         };
     };
 
+    // Format a u64 with thousands separators (locale-independent).
+    std::string fmt_u64(std::uint64_t n)
+    {
+        auto s = std::to_string(n);
+        for (std::ptrdiff_t i = static_cast<std::ptrdiff_t>(s.size()) - 3; i > 0; i -= 3) {
+            s.insert(s.begin() + i, ',');
+        }
+        return s;
+    }
+
+    struct StatColumn {
+        const char* name;
+        std::vector<std::uint64_t> values;
+        bool show_threads_with = false; // for thrash signals
+    };
+
+    void summarize(StatColumn& col, std::uint64_t& total, std::uint64_t& min, std::uint64_t& max, double& mean, std::size_t& nonzero)
+    {
+        total = 0; min = std::numeric_limits<std::uint64_t>::max(); max = 0; nonzero = 0;
+        for (auto v : col.values) {
+            total += v;
+            if (v < min) min = v;
+            if (v > max) max = v;
+            if (v != 0) nonzero += 1;
+        }
+        if (col.values.empty()) { min = 0; }
+        mean = col.values.empty() ? 0.0 : static_cast<double>(total) / static_cast<double>(col.values.size());
+    }
+
+    void print_stats_summary(std::size_t n_threads, std::vector<StatColumn> const& cols, std::vector<int> const& exit_reason, double wall_ms, int sm_clock_khz)
+    {
+        std::printf("Stats (across %zu thread%s):\n", n_threads, n_threads == 1 ? "" : "s");
+
+        // Column-name width (max over all rows) for tidy alignment.
+        std::size_t name_w = 0;
+        for (auto const& c : cols) {
+            name_w = std::max(name_w, std::strlen(c.name));
+        }
+
+        for (auto const& c : cols) {
+            std::uint64_t total, min, max; double mean; std::size_t nonzero;
+            // unsafe_const cast — summarize doesn't mutate `values`, but signature wants non-const.
+            auto& mut = const_cast<StatColumn&>(c);
+            summarize(mut, total, min, max, mean, nonzero);
+
+            std::printf("  %-*s total=%-15s min=%-12s max=%-12s mean=%.0f",
+                static_cast<int>(name_w), c.name,
+                fmt_u64(total).c_str(),
+                fmt_u64(min).c_str(),
+                fmt_u64(max).c_str(),
+                mean);
+            if (c.show_threads_with) {
+                std::printf("  threads_with=%zu", nonzero);
+            }
+            std::printf("\n");
+        }
+
+        // Wallclock pct for the two cycle counters (last two by convention).
+        // cycles -> ns: cycles * 1e6 / sm_clock_khz. Denominator is wall_ns * n_threads
+        // (total available compute-time across threads).
+        if (cols.size() >= 2 && wall_ms > 0.0 && sm_clock_khz > 0) {
+            std::uint64_t prop_total = 0, ana_total = 0;
+            for (auto v : cols[cols.size() - 2].values) prop_total += v;
+            for (auto v : cols[cols.size() - 1].values) ana_total += v;
+            double ns_per_cycle = 1.0e6 / static_cast<double>(sm_clock_khz);
+            double wall_ns_total = wall_ms * 1.0e6 * static_cast<double>(n_threads);
+            double prop_pct = wall_ns_total > 0 ? 100.0 * prop_total * ns_per_cycle / wall_ns_total : 0.0;
+            double ana_pct  = wall_ns_total > 0 ? 100.0 * ana_total  * ns_per_cycle / wall_ns_total : 0.0;
+            std::printf("  (propagate %.1f%%, analyze %.1f%% of wall*threads at %d MHz)\n",
+                prop_pct, ana_pct, sm_clock_khz / 1000);
+        }
+
+        std::size_t n_sat = 0, n_unsat = 0, n_undef = 0;
+        for (int r : exit_reason) {
+            if (r == VERDICT_SAT) n_sat += 1;
+            else if (r == VERDICT_UNSAT) n_unsat += 1;
+            else n_undef += 1;
+        }
+        std::printf("Exit reasons: SAT=%zu UNSAT=%zu UNDEF=%zu\n", n_sat, n_unsat, n_undef);
+    }
+
     bool verify_assignment(ParsedCnf const& cnf, std::vector<LitVal> const& assignment)
     {
         for (auto c = 0; c < cnf.n_clauses; ++c) {
@@ -369,6 +451,19 @@ int main(int argc, const char* argv[])
     auto learned_lbd = alloc.vec<std::uint16_t>(n_threads_total * mlc);
     auto learned_activity = alloc.vec<float>(n_threads_total * mlc, 0.0f);
 
+    // --- Stats arenas (per-thread scalar counters and timers) ---
+    auto stat_decisions = alloc.vec<std::uint64_t>(n_threads_total, std::uint64_t{ 0 });
+    auto stat_conflicts = alloc.vec<std::uint64_t>(n_threads_total, std::uint64_t{ 0 });
+    auto stat_propagations = alloc.vec<std::uint64_t>(n_threads_total, std::uint64_t{ 0 });
+    auto stat_restarts = alloc.vec<std::uint64_t>(n_threads_total, std::uint64_t{ 0 });
+    auto stat_learned_added = alloc.vec<std::uint64_t>(n_threads_total, std::uint64_t{ 0 });
+    auto stat_learn_overflow_rejections = alloc.vec<std::uint64_t>(n_threads_total, std::uint64_t{ 0 });
+    auto stat_learned_evictions = alloc.vec<std::uint64_t>(n_threads_total, std::uint64_t{ 0 });
+    auto stat_learned_flushes = alloc.vec<std::uint64_t>(n_threads_total, std::uint64_t{ 0 });
+    auto stat_cycles_propagate = alloc.vec<std::uint64_t>(n_threads_total, std::uint64_t{ 0 });
+    auto stat_cycles_analyze = alloc.vec<std::uint64_t>(n_threads_total, std::uint64_t{ 0 });
+    auto stat_exit_reason = alloc.vec<int>(n_threads_total, VERDICT_UNDEF);
+
     if (!args.quiet) {
         std::printf("Arenas: ~%.2f MB device memory (lit_occ=%zu, threads=%zu, mlc=%u, mll=%u, learn_watchers/thread=%zu)\n",
             alloc.getAllocatedBytes() / (1024.0 * 1024.0),
@@ -412,6 +507,19 @@ int main(int argc, const char* argv[])
             .learned_offsets = vec_span(learned_offsets),
             .learned_lbd = vec_span(learned_lbd),
             .learned_activity = vec_span(learned_activity),
+        },
+        .stats = {
+            .decisions = vec_span(stat_decisions),
+            .conflicts = vec_span(stat_conflicts),
+            .propagations = vec_span(stat_propagations),
+            .restarts = vec_span(stat_restarts),
+            .learned_added = vec_span(stat_learned_added),
+            .learn_overflow_rejections = vec_span(stat_learn_overflow_rejections),
+            .learned_evictions = vec_span(stat_learned_evictions),
+            .learned_flushes = vec_span(stat_learned_flushes),
+            .cycles_propagate = vec_span(stat_cycles_propagate),
+            .cycles_analyze = vec_span(stat_cycles_analyze),
+            .exit_reason = vec_span(stat_exit_reason),
         },
         .cfg = cfg,
     };
@@ -478,6 +586,32 @@ int main(int argc, const char* argv[])
 
     if (!args.quiet) {
         std::printf("Solved in %.2f ms (winner=thread %d)\n", ms, h_winner);
+
+        auto pull = [&](thrust::device_vector<std::uint64_t>& v) {
+            std::vector<std::uint64_t> h(v.size());
+            thrust::copy(v.begin(), v.end(), h.begin());
+            return h;
+        };
+
+        std::vector<StatColumn> cols;
+        cols.push_back({ "decisions",                 pull(stat_decisions),                 false });
+        cols.push_back({ "conflicts",                 pull(stat_conflicts),                 false });
+        cols.push_back({ "propagations",              pull(stat_propagations),              false });
+        cols.push_back({ "restarts",                  pull(stat_restarts),                  false });
+        cols.push_back({ "learned_added",             pull(stat_learned_added),             false });
+        cols.push_back({ "learn_overflow_rejections", pull(stat_learn_overflow_rejections), true  });
+        cols.push_back({ "learned_evictions",         pull(stat_learned_evictions),         true  });
+        cols.push_back({ "learned_flushes",           pull(stat_learned_flushes),           true  });
+        cols.push_back({ "cycles_propagate",          pull(stat_cycles_propagate),          false });
+        cols.push_back({ "cycles_analyze",            pull(stat_cycles_analyze),            false });
+
+        std::vector<int> h_exit_reason(stat_exit_reason.size());
+        thrust::copy(stat_exit_reason.begin(), stat_exit_reason.end(), h_exit_reason.begin());
+
+        int sm_clock_khz = 0;
+        cudaDeviceGetAttribute(&sm_clock_khz, cudaDevAttrClockRate, 0);
+
+        print_stats_summary(n_threads_total, cols, h_exit_reason, ms, sm_clock_khz);
     }
 
     if (h_status == VERDICT_UNSAT) {

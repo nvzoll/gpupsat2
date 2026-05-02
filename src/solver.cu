@@ -41,7 +41,9 @@ void portfolio_dpll(
     }
 
     DpllSolver solver{ f, ThreadView{f, arena, tid}, tid };
-    if (int verdict = solver.solve(terminate_flag); verdict != VERDICT_UNDEF) {
+    int verdict = solver.solve(terminate_flag);
+    arena.stats.exit_reason[tid] = verdict;
+    if (verdict != VERDICT_UNDEF) {
         try_win(terminate_flag, winner_thread, result_status, verdict, tid);
     }
 }
@@ -80,6 +82,7 @@ void partition_dpll(
 
     DpllSolver solver{ f, ThreadView{f, arena, tid}, tid };
     int verdict = solver.solveWithAssumptions(cube, terminate_flag);
+    arena.stats.exit_reason[tid] = verdict;
 
     if (verdict == VERDICT_SAT) {
         try_win(terminate_flag, winner_thread, result_status, VERDICT_SAT, tid);
