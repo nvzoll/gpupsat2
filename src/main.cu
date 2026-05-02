@@ -18,6 +18,7 @@
 #include "cnf.h"
 #include "config.cuh"
 #include "formula.cuh"
+#include "partition.cuh"
 #include "solver.cuh"
 
 namespace {
@@ -62,6 +63,8 @@ namespace {
         std::size_t m_bytes = 0;
     };
 
+    enum class Mode { Portfolio, Partition };
+
     struct Args {
         std::string_view input{};
         std::string configPath{};
@@ -69,6 +72,10 @@ namespace {
 
         std::size_t blocks = 1;
         std::size_t threads = 32;
+
+        Mode mode = Mode::Portfolio;
+        std::size_t cubeVars = 0;
+        bool cubeVarsExplicit = false;
 
         bool quiet = false;
 
@@ -102,11 +109,30 @@ namespace {
                     configPath = std::string{ key_val(a) };
                     configPathExplicit = true;
                 }
+                else if (a == "-m" || a == "--mode") {
+                    auto v = key_val(a);
+                    if (v == "portfolio") {
+                        mode = Mode::Portfolio;
+                    }
+                    else if (v == "partition") {
+                        mode = Mode::Partition;
+                    }
+                    else {
+                        std::fprintf(stderr, "unknown mode: %s (expected portfolio|partition)\n", v.data());
+                        std::exit(2);
+                    }
+                }
+                else if (a == "--cube-vars") {
+                    cubeVars = static_cast<std::size_t>(std::atoi(key_val(a).data()));
+                    cubeVarsExplicit = true;
+                }
                 else if (a == "-h" || a == "--help") {
-                    std::printf("thrusted: portfolio CDCL on GPU\n"
+                    std::printf("thrusted: CDCL on GPU\n"
                         "  -i, --input <file>           DIMACS CNF file (required)\n"
                         "  -b, --blocks N               grid blocks (default 1)\n"
                         "  -t, --threads N              threads per block (default 32)\n"
+                        "  -m, --mode portfolio|partition  dispatch mode (default portfolio)\n"
+                        "      --cube-vars K            partition mode: number of cube vars; requires blocks*threads == 2^K\n"
                         "  -c, --config <file>          TOML config (default: ./config.toml)\n"
                         "  -q, --quiet                  suppress info output\n");
                     std::exit(0);
@@ -125,6 +151,28 @@ namespace {
             if (blocks < 1 || threads < 1) {
                 std::fprintf(stderr, "blocks and threads must be >= 1\n");
                 std::exit(2);
+            }
+
+            if (mode == Mode::Partition) {
+                if (!cubeVarsExplicit) {
+                    std::fprintf(stderr, "--mode partition requires --cube-vars K\n");
+                    std::exit(2);
+                }
+                if (cubeVars < 1 || cubeVars > 30) {
+                    std::fprintf(stderr, "--cube-vars must be in [1, 30] (got %zu)\n", cubeVars);
+                    std::exit(2);
+                }
+                std::size_t expected_threads = std::size_t{ 1 } << cubeVars;
+                if (blocks * threads != expected_threads) {
+                    std::fprintf(stderr,
+                        "partition mode requires blocks*threads == 2^cube_vars: "
+                        "got blocks*threads=%zu, 2^%zu=%zu\n",
+                        blocks * threads, cubeVars, expected_threads);
+                    std::exit(2);
+                }
+            }
+            else if (cubeVarsExplicit) {
+                std::fprintf(stderr, "warning: --cube-vars ignored outside --mode partition\n");
             }
 
             if (configPath.empty()) {
@@ -363,14 +411,49 @@ int main(int argc, const char* argv[])
 
     auto t0 = std::chrono::steady_clock::now();
 
-    portfolio_dpll << <args.blocks, args.threads >> > (
-        flat.view(),
-        static_cast<int>(n_threads_total),
-        arena,
-        raw_ptr(terminate_flag),
-        raw_ptr(winner_thread),
-        raw_ptr(result_status)
-        );
+    if (args.mode == Mode::Portfolio) {
+        portfolio_dpll << <args.blocks, args.threads >> > (
+            flat.view(),
+            static_cast<int>(n_threads_total),
+            arena,
+            raw_ptr(terminate_flag),
+            raw_ptr(winner_thread),
+            raw_ptr(result_status)
+            );
+    }
+    else {
+        std::size_t k = args.cubeVars;
+        if (k > cnf.n_vars) {
+            std::fprintf(stderr, "--cube-vars=%zu exceeds n_vars=%zu after preprocessing\n", k, cnf.n_vars);
+            return 2;
+        }
+
+        auto h_cube_vars = pickTopKByOccurrence(cnf, k);
+        auto cube_vars_dev = alloc.vec<Var>(h_cube_vars);
+
+        std::size_t n_cubes = std::size_t{ 1 } << k;
+        auto n_unsat_cubes = thrust::device_vector<int>(1, 0);
+
+        if (!args.quiet) {
+            std::printf("Mode: partition  cube_vars=%zu  cubes=%zu  vars=[", k, n_cubes);
+            for (std::size_t i = 0; i < h_cube_vars.size(); ++i) {
+                std::printf("%s%u", i == 0 ? "" : ",", h_cube_vars[i] + 1);
+            }
+            std::printf("]\n");
+        }
+
+        partition_dpll << <args.blocks, args.threads >> > (
+            flat.view(),
+            static_cast<int>(n_threads_total),
+            static_cast<int>(n_cubes),
+            cu::span<const Var>{ thrust::raw_pointer_cast(cube_vars_dev.data()), k },
+            arena,
+            raw_ptr(terminate_flag),
+            raw_ptr(winner_thread),
+            raw_ptr(result_status),
+            raw_ptr(n_unsat_cubes)
+            );
+    }
 
     if (!cuda_check(cudaGetLastError(), "kernel launch")) {
         return 1;

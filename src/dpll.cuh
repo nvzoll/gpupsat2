@@ -39,6 +39,13 @@ public:
 
     DEVICE int solve(int* terminate_flag);
 
+    // Like solve(), but asserts a list of literals as level-0 assumptions
+    // before any decision is made. A cube literal that's already implied
+    // is skipped; one that contradicts a level-0 implication returns
+    // VERDICT_UNSAT (the cube is infeasible). Returns SAT/UNSAT/UNDEF
+    // with the same meaning as solve(); UNSAT here is local to the cube.
+    DEVICE int solveWithAssumptions(cu::span<const Lit> assumptions, int* terminate_flag);
+
 private:
     FlatFormulaView m_formula;
     ThreadView m_threadView;
@@ -86,6 +93,9 @@ private:
 
     DEVICE bool consumeFlushSignalAndRestart();
     DEVICE bool tryLearnAndBackjump(cu::span<const Lit> learned, int bj_level);
+
+    DEVICE int mainLoop(int* terminate_flag);
+    DEVICE bool assertCubeAtLevelZero(cu::span<const Lit> assumptions);
 
     DEVICE static bool shouldStop(int* terminate_flag);
 };

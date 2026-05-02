@@ -240,16 +240,23 @@ DEVICE bool DpllSolver::tryLearnAndBackjump(cu::span<const Lit> learned, int bj_
     return true;
 }
 
-DEVICE int DpllSolver::solve(int* terminate_flag)
+DEVICE bool DpllSolver::assertCubeAtLevelZero(cu::span<const Lit> assumptions)
 {
-    if (m_twl.init() == BcpResult::CONFLICT) {
-        return VERDICT_UNSAT;
+    for (Lit lit : assumptions) {
+        LitVal cur = m_threadView.assignment[lit.var()];
+        if (cur == LitVal::U) {
+            m_twl.pushAssign(lit, REASON_ASSUMPTION);
+            continue;
+        }
+        if (cur != lit.polarity()) {
+            return false;
+        }
     }
+    return true;
+}
 
-    if (m_twl.propagate()) {
-        return VERDICT_UNSAT;
-    }
-
+DEVICE int DpllSolver::mainLoop(int* terminate_flag)
+{
     while (true) {
         if (shouldStop(terminate_flag)) {
             return VERDICT_UNDEF;
@@ -288,4 +295,38 @@ DEVICE int DpllSolver::solve(int* terminate_flag)
             }
         }
     }
+}
+
+DEVICE int DpllSolver::solve(int* terminate_flag)
+{
+    if (m_twl.init() == BcpResult::CONFLICT) {
+        return VERDICT_UNSAT;
+    }
+
+    if (m_twl.propagate()) {
+        return VERDICT_UNSAT;
+    }
+
+    return mainLoop(terminate_flag);
+}
+
+DEVICE int DpllSolver::solveWithAssumptions(cu::span<const Lit> assumptions, int* terminate_flag)
+{
+    if (m_twl.init() == BcpResult::CONFLICT) {
+        return VERDICT_UNSAT;
+    }
+
+    if (m_twl.propagate()) {
+        return VERDICT_UNSAT;
+    }
+
+    if (!assertCubeAtLevelZero(assumptions)) {
+        return VERDICT_UNSAT;
+    }
+
+    if (m_twl.propagate()) {
+        return VERDICT_UNSAT;
+    }
+
+    return mainLoop(terminate_flag);
 }

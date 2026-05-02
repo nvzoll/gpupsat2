@@ -25,6 +25,7 @@ struct Watcher {
 };
 
 constexpr int REASON_DECISION = -1;
+constexpr int REASON_ASSUMPTION = -2;
 
 struct ArenaCtx {
     cu::span<LitVal> assignment;
@@ -141,3 +142,20 @@ void portfolio_dpll(
     int* terminate_flag,
     int* winner_thread,
     int* result_status);
+
+// Cube-and-conquer dispatch. Each thread is assigned a unique cube_idx in
+// [0, n_threads) (n_threads must equal 2^cube_vars.size()), asserts the
+// corresponding cube of literals as level-0 assumptions, then runs CDCL on
+// the residual. SAT in any cube wins immediately; UNSAT in a cube only
+// counts toward global UNSAT once every cube has been ruled out.
+GLOBAL
+void partition_dpll(
+    FlatFormulaView formula,
+    int n_threads,
+    int n_cubes,
+    cu::span<const Var> cube_vars,
+    ArenaCtx arena,
+    int* terminate_flag,
+    int* winner_thread,
+    int* result_status,
+    int* n_unsat_cubes);

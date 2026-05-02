@@ -37,6 +37,7 @@ add_executable(${PROJECT_NAME}
     src/dpll.cu
     src/cnf.cpp
     src/config.cpp
+    src/partition.cu
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
