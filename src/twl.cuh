@@ -8,6 +8,8 @@
 constexpr const float VSIDS_MULT = 1e-30f;
 constexpr const float VSIDS_THRESHOLD = 1e30f;
 
+constexpr const std::uint16_t GLUE_LBD_THRESHOLD = 2;
+
 // Two-watched-literals propagator. Owns the watcher arenas; shares assign and trail
 // (and the trail_size / prop_head / dl ints) with the surrounding solver via references.
 class TwlPropagator {
@@ -106,6 +108,8 @@ public:
     //   learned[0] = asserting lit (currently unassigned)
     //   learned[1] = highest-level falsified lit (the surviving second watch)
     DEVICE void addLearnedClause(cu::span<const Lit> learned);
+
+    DEVICE void evictNonGlue();
 
     // Drop all learned clauses and learned watchers. Called by the search loop on
     // overflow (or by future restart hooks). Activity scores and m_varInc retained.

@@ -228,7 +228,11 @@ DEVICE bool DpllSolver::consumeFlushSignalAndRestart()
 DEVICE bool DpllSolver::tryLearnAndBackjump(cu::span<const Lit> learned, int bj_level)
 {
     if (m_twl.wouldOverflow(learned)) {
-        restartAndFlush();
+        restart();
+        m_twl.evictNonGlue();
+        if (m_twl.wouldOverflow(learned)) {
+            m_twl.flushLearned();
+        }
         return false;
     }
     backjumpTo(bj_level);

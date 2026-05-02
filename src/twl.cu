@@ -291,6 +291,51 @@ DEVICE void TwlPropagator::addLearnedClause(cu::span<const Lit> learned)
     m_threadView.cdcl.learned_lbd[li] = computeLbd(learned);
 }
 
+DEVICE void TwlPropagator::evictNonGlue()
+{
+    std::size_t write = 0;
+    std::size_t lit_write = 0;
+
+    for (std::size_t read = 0; read < m_learnedCount; ++read) {
+        if (m_threadView.cdcl.learned_lbd[read] > GLUE_LBD_THRESHOLD) {
+            continue;
+        }
+
+        std::size_t old_begin = m_threadView.cdcl.learned_offsets[read];
+        std::size_t old_end = m_threadView.cdcl.learned_offsets[read + 1];
+        std::size_t len = old_end - old_begin;
+
+        if (lit_write != old_begin) {
+            for (std::size_t k = 0; k < len; ++k) {
+                m_threadView.cdcl.learned_lits[lit_write + k] =
+                    m_threadView.cdcl.learned_lits[old_begin + k];
+            }
+        }
+
+        m_threadView.cdcl.learned_offsets[write] = lit_write;
+        m_threadView.cdcl.learned_lbd[write] = m_threadView.cdcl.learned_lbd[read];
+        m_threadView.cdcl.learned_activity[write] = m_threadView.cdcl.learned_activity[read];
+
+        lit_write += len;
+        write += 1;
+    }
+    m_threadView.cdcl.learned_offsets[write] = lit_write;
+    m_learnedCount = write;
+
+    resetLearnedWatchSizes();
+    for (std::size_t li = 0; li < m_learnedCount; ++li) {
+        std::size_t begin = m_threadView.cdcl.learned_offsets[li];
+        std::size_t end = m_threadView.cdcl.learned_offsets[li + 1];
+        if (end - begin >= 2) {
+            Lit l0 = m_threadView.cdcl.learned_lits[begin];
+            Lit l1 = m_threadView.cdcl.learned_lits[begin + 1];
+            int c = static_cast<int>(learnedClauseIndex(li));
+            watchAppendLearned(l0.idx(), c, l1);
+            watchAppendLearned(l1.idx(), c, l0);
+        }
+    }
+}
+
 DEVICE void TwlPropagator::flushLearned()
 {
     m_learnedCount = 0;
