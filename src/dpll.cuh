@@ -7,9 +7,13 @@
 
 #include "twl.cuh"
 
+constexpr const std::size_t RESTART_INITIAL_BUDGET = 100;
+constexpr const float RESTART_GROWTH_FACTOR = 1.5f;
+
 // CDCL search loop driving the TWL propagator. Conflict-driven 1-UIP analysis,
 // non-chronological backjumping, learned-clause storage, VSIDS variable ordering
-// with phase saving. Per-thread learned-cap overflow triggers restart-and-flush.
+// with phase saving. Geometric soft restarts; per-thread learned-cap overflow
+// triggers restart-and-flush.
 class DpllSolver {
 public:
     DEVICE DpllSolver(FlatFormulaView f, ThreadView const& v, int tid)
@@ -46,6 +50,9 @@ private:
     std::size_t m_decisionLevel = 0;
     std::size_t m_learnedCount = 0;
 
+    std::size_t m_conflictsSinceRestart = 0;
+    std::size_t m_restartConflictBudget = RESTART_INITIAL_BUDGET;
+
     float m_varInc = 1.0f;
     bool m_needsFlush = false;
 
@@ -61,7 +68,9 @@ private:
     DEVICE void rewindTrailTo(std::size_t target);
     DEVICE AnalyzeResult analyze(int conflict_idx);
     DEVICE void backjumpTo(int level);
+    DEVICE void restart();
     DEVICE void restartAndFlush();
+    DEVICE bool shouldRestart();
 
     DEVICE void mergeReasonLit(
         Lit q,

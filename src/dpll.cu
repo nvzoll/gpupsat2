@@ -58,12 +58,29 @@ DEVICE void DpllSolver::backjumpTo(int level)
     m_propHead = m_trailSize;
 }
 
-DEVICE void DpllSolver::restartAndFlush()
+DEVICE void DpllSolver::restart()
 {
     rewindTrailTo(m_threadView.trail_lim[0]);
     m_decisionLevel = 0;
     m_propHead = m_trailSize;
+}
+
+DEVICE void DpllSolver::restartAndFlush()
+{
+    restart();
     m_twl.flushLearned();
+}
+
+DEVICE bool DpllSolver::shouldRestart()
+{
+    if (m_conflictsSinceRestart < m_restartConflictBudget) {
+        return false;
+    }
+    m_conflictsSinceRestart = 0;
+    m_restartConflictBudget = static_cast<std::size_t>(
+        static_cast<float>(m_restartConflictBudget) * RESTART_GROWTH_FACTOR
+    );
+    return true;
 }
 
 DEVICE void DpllSolver::mergeReasonLit(
@@ -234,6 +251,10 @@ DEVICE int DpllSolver::solve(int* terminate_flag)
             return VERDICT_UNDEF;
         }
 
+        if (shouldRestart()) {
+            restart();
+        }
+
         auto next_v = pickUnassigned();
         if (!next_v) {
             return VERDICT_SAT;
@@ -256,6 +277,7 @@ DEVICE int DpllSolver::solve(int* terminate_flag)
             }
 
             auto [learned, bj] = analyze(conflict_idx.value());
+            m_conflictsSinceRestart += 1;
 
             if (!tryLearnAndBackjump(learned, bj)) {
                 break;
