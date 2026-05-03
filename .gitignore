@@ -1,3 +1,4 @@
 build/
 legacy/
 .vscode
+cpupsat/build/
