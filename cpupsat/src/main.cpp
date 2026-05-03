@@ -587,19 +587,23 @@ int main(int argc, const char* argv[])
     if (!args.quiet) {
         std::printf("Solved in %.2f ms (winner=work-item %d)\n", ms, winner_thread);
 
-        std::vector<StatColumn> cols;
-        cols.push_back({ "decisions",                 stat_decisions,                 false });
-        cols.push_back({ "conflicts",                 stat_conflicts,                 false });
-        cols.push_back({ "propagations",              stat_propagations,              false });
-        cols.push_back({ "restarts",                  stat_restarts,                  false });
-        cols.push_back({ "learned_added",             stat_learned_added,             false });
-        cols.push_back({ "learn_overflow_rejections", stat_learn_overflow_rejections, true  });
-        cols.push_back({ "learned_evictions",         stat_learned_evictions,         true  });
-        cols.push_back({ "learned_flushes",           stat_learned_flushes,           true  });
-        cols.push_back({ "ns_propagate",              stat_ns_propagate,              false });
-        cols.push_back({ "ns_analyze",                stat_ns_analyze,                false });
-
-        print_stats_summary(n_threads_total, cols, stat_exit_reason, ms);
+        print_stats_summary(
+            n_threads_total, 
+            {
+                { "decisions",                 stat_decisions,                 false },
+                { "conflicts",                 stat_conflicts,                 false },
+                { "propagations",              stat_propagations,              false },
+                { "restarts",                  stat_restarts,                  false },
+                { "learned_added",             stat_learned_added,             false },
+                { "learn_overflow_rejections", stat_learn_overflow_rejections, true  },
+                { "learned_evictions",         stat_learned_evictions,         true  },
+                { "learned_flushes",           stat_learned_flushes,           true  },
+                { "ns_propagate",              stat_ns_propagate,              false },
+                { "ns_analyze",                stat_ns_analyze,                false },
+            }, 
+            stat_exit_reason, 
+            ms
+        );
     }
 
     if (result_status == VERDICT_UNSAT) {

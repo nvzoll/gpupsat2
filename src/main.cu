@@ -593,25 +593,30 @@ int main(int argc, const char* argv[])
             return h;
         };
 
-        std::vector<StatColumn> cols;
-        cols.push_back({ "decisions",                 pull(stat_decisions),                 false });
-        cols.push_back({ "conflicts",                 pull(stat_conflicts),                 false });
-        cols.push_back({ "propagations",              pull(stat_propagations),              false });
-        cols.push_back({ "restarts",                  pull(stat_restarts),                  false });
-        cols.push_back({ "learned_added",             pull(stat_learned_added),             false });
-        cols.push_back({ "learn_overflow_rejections", pull(stat_learn_overflow_rejections), true  });
-        cols.push_back({ "learned_evictions",         pull(stat_learned_evictions),         true  });
-        cols.push_back({ "learned_flushes",           pull(stat_learned_flushes),           true  });
-        cols.push_back({ "cycles_propagate",          pull(stat_cycles_propagate),          false });
-        cols.push_back({ "cycles_analyze",            pull(stat_cycles_analyze),            false });
-
         std::vector<int> h_exit_reason(stat_exit_reason.size());
         thrust::copy(stat_exit_reason.begin(), stat_exit_reason.end(), h_exit_reason.begin());
 
         int sm_clock_khz = 0;
         cudaDeviceGetAttribute(&sm_clock_khz, cudaDevAttrClockRate, 0);
 
-        print_stats_summary(n_threads_total, cols, h_exit_reason, ms, sm_clock_khz);
+        print_stats_summary(
+            n_threads_total, 
+            {
+                { "decisions",                 pull(stat_decisions),                 false },
+                { "conflicts",                 pull(stat_conflicts),                 false },
+                { "propagations",              pull(stat_propagations),              false },
+                { "restarts",                  pull(stat_restarts),                  false },
+                { "learned_added",             pull(stat_learned_added),             false },
+                { "learn_overflow_rejections", pull(stat_learn_overflow_rejections), true  },
+                { "learned_evictions",         pull(stat_learned_evictions),         true  },
+                { "learned_flushes",           pull(stat_learned_flushes),           true  },
+                { "cycles_propagate",          pull(stat_cycles_propagate),          false },
+                { "cycles_analyze",            pull(stat_cycles_analyze),            false },
+            }, 
+            h_exit_reason, 
+            ms, 
+            sm_clock_khz
+        );
     }
 
     if (h_status == VERDICT_UNSAT) {
